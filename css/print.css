@@ -51,7 +51,17 @@ button { background: transparent; border: 0; }
   z-index: 0;
   background: var(--paper);
 }
-body:not(.is-play) #view { visibility: hidden; }
+body:not(.is-play) #view,
+body:not(.is-play) #piece,
+body.is-scoped #piece { visibility: hidden; }
+#piece {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
 
 #scope, #hud {
   position: fixed;

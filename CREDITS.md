@@ -2,12 +2,9 @@
 
 The village, the soldiers, the rifle, and the game code are original to this project.
 
-## three.js
+## The picture
 
-The picture is drawn with three.js r170, MIT License.
-Copyright © 2010-2024 three.js authors.
-Source: `vendor/three/three.module.js`
-License text: `vendor/three/LICENSE`
+The battlefield is cut as layered plates in the page: sky, hills, the far bank, the river, the near bank, and the foreground. There is no 3D scene library.
 
 ## Pirata One
 
