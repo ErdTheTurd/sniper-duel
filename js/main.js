@@ -50,6 +50,9 @@ const ui = createUI(stage, hud, scope, {
   startMatch(nextMode) {
     begin(nextMode);
   },
+  onArm() {
+    audio.wind(2.4);
+  },
   resume() {
     if (!sim || sim.phase === "matchend") return;
     paused = false;
@@ -229,6 +232,7 @@ function frame(now) {
   last = now;
   tick(dt, false);
   if (sim && ui.screen === "play") renderer.render(sim);
+  else if (ui.screen === "menu") renderer.renderMenu((now || 0) / 1000);
   requestAnimationFrame(frame);
 }
 

@@ -1,5 +1,5 @@
+import { drawLogo } from "./logo.js";
 import { portraitSvg, rifleSvg } from "./portrait.js";
-import { villagePlate } from "./plate.js";
 import {
   HELMETS, FACES, NOSES, EYES, BROWS, HAIR, SCARS, CLOTH, SCARVES, WRAPS,
   displayName, normalizePlate, randomPlate, defaultPlate,
@@ -31,6 +31,7 @@ export function createUI(stage, hud, scope, hooks) {
     cardKind = "";
     const playing = name === "play";
     document.body.classList.toggle("is-play", playing);
+    document.body.classList.toggle("is-menu", name === "menu");
     if (!playing) document.body.classList.remove("is-scoped");
     hud.hidden = !playing;
     scope.hidden = true;
@@ -45,47 +46,77 @@ export function createUI(stage, hud, scope, hooks) {
     else stage.replaceChildren();
   }
 
+  const MENU = [
+    { id: "duel", label: "Duel 1v1" },
+    { id: "team", label: "Team 3v3" },
+    { id: "create", label: "Soldier" },
+    { id: "controls", label: "Controls" },
+  ];
+  let menuIndex = 0;
+
+  function goMenu(id) {
+    hooks.onArm?.();
+    if (id === "create") {
+      draft = hooks.loadPlate() || defaultPlate();
+      setScreen("create");
+      return;
+    }
+    if (id === "controls") {
+      setScreen("controls");
+      return;
+    }
+    if (!hooks.loadPlate()) {
+      draft = defaultPlate();
+      setScreen("create");
+      return;
+    }
+    hooks.startMatch(id);
+  }
+
   function menuNode() {
     const plate = hooks.loadPlate();
     const saved = plate
-      ? `<div class="saved-row">${portraitSvg(plate, "menu-face")}<div><p class="who">${displayName(plate)}</p><p>${plate.side === "german" ? "German" : "American"} rifleman</p></div></div>`
-      : `<p class="note">No soldier on file.</p>`;
-    const node = el(`<section class="sheet menu">
-      <div class="spine">VIREMONT // FIELD MAP</div>
-      <div>
-        <p class="kicker">West bank / East bank</p>
-        <h1 class="display">Sniper Duel</h1>
-        <hr class="rule">
-        <p class="deck">One shot drops a soldier. First to three. Americans and Germans. Neither side is the villain.</p>
-        <div class="orders">
-          <button data-go="create"><b>1</b><span>Soldier</span></button>
-          <button data-go="duel"><b>2</b><span>Duel</span></button>
-          <button data-go="team"><b>3</b><span>Team</span></button>
-          <button data-go="controls"><b>4</b><span>Controls</span></button>
-        </div>
-        ${saved}
+      ? `<aside class="front-tag">${portraitSvg(plate, "menu-face")}<p>${displayName(plate)}</p><p>${plate.side === "german" ? "German" : "American"}</p></aside>`
+      : "";
+    const buttons = MENU.map((item, i) =>
+      `<button type="button" data-go="${item.id}" class="${i === menuIndex ? "on" : ""}"><span>${item.label}</span></button>`).join("");
+    const node = el(`<section class="front">
+      <div class="front-scrim"></div>
+      <div class="front-copy">
+        <canvas class="logo" width="8" height="8" aria-label="Sniper Duel"></canvas>
+        <p class="front-line">One shot. First to three.</p>
+        <nav class="main-menu">${buttons}</nav>
       </div>
-      <div class="menu-plate">${villagePlate()}<p class="caption">Viremont. Bridge is out.</p></div>
+      ${saved}
     </section>`);
-    node.querySelectorAll("[data-go]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const go = btn.dataset.go;
-        if (go === "create") {
-          draft = hooks.loadPlate() || defaultPlate();
-          setScreen("create");
-        } else if (go === "controls") setScreen("controls");
-        else {
-          if (!hooks.loadPlate()) {
-            draft = defaultPlate();
-            setScreen("create");
-            return;
-          }
-          hooks.startMatch(go);
-        }
+    const logo = node.querySelector(".logo");
+    drawLogo(logo);
+    node.querySelectorAll("[data-go]").forEach((btn, i) => {
+      btn.addEventListener("mouseenter", () => {
+        menuIndex = i;
+        node.querySelectorAll("[data-go]").forEach((other, n) => other.classList.toggle("on", n === i));
       });
+      btn.addEventListener("click", () => goMenu(btn.dataset.go));
     });
     return node;
   }
+
+  window.addEventListener("keydown", (event) => {
+    if (screen !== "menu") return;
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.code === "ArrowDown" || event.code === "KeyS") {
+      menuIndex = (menuIndex + 1) % MENU.length;
+      paint();
+      event.preventDefault();
+    } else if (event.code === "ArrowUp" || event.code === "KeyW") {
+      menuIndex = (menuIndex - 1 + MENU.length) % MENU.length;
+      paint();
+      event.preventDefault();
+    } else if (event.code === "Enter" || event.code === "Space") {
+      goMenu(MENU[menuIndex].id);
+      event.preventDefault();
+    }
+  });
 
   function optionRow(title, key, labels) {
     const buttons = labels.map((label, i) =>
@@ -462,6 +493,11 @@ export function createUI(stage, hud, scope, hooks) {
     if (document.body.classList.contains("is-scoped")) buildScope();
   });
 
+  document.body.classList.toggle("is-menu", screen === "menu");
+  window.addEventListener("resize", () => {
+    const logo = stage.querySelector(".logo");
+    if (logo && screen === "menu") drawLogo(logo);
+  });
   paint();
   return {
     setScreen,
