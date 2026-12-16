@@ -282,15 +282,43 @@ export function createRenderer(canvas) {
   let shakeT = 0;
   let fov = 62;
 
+  const birdMat = new THREE.MeshBasicMaterial({ color: 0x1c1612 });
+  const birds = [0, 1].map(() => {
+    const g = new THREE.Group();
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.05, 0.14), birdMat);
+    wing.rotation.z = 0.45;
+    const wingB = wing.clone();
+    wingB.rotation.z = -0.5;
+    g.add(wing, wingB);
+    g.visible = false;
+    scene.add(g);
+    return g;
+  });
+  const chimneys = [
+    { x: -70, y: 5.2, z: 27 },
+    { x: -57, y: 12.4, z: 4 },
+    { x: 50, y: 4.6, z: -32 },
+  ];
+
   function resize() {
     const w = window.innerWidth || 1;
     const h = window.innerHeight || 1;
-    const ih = 400;
-    const iw = Math.max(1, Math.round(ih * (w / h)));
+    let scale = Math.max(2, Math.floor(h / 360));
+    let ih = Math.floor(h / scale);
+    let iw = Math.floor(w / scale);
+    if (ih > 480) {
+      scale = Math.ceil(h / 480);
+      ih = Math.floor(h / scale);
+      iw = Math.floor(w / scale);
+    }
     renderer.setPixelRatio(1);
-    renderer.setSize(iw, ih, false);
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
+    renderer.setSize(Math.max(1, iw), Math.max(1, ih), false);
+    const cssW = iw * scale;
+    const cssH = ih * scale;
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+    canvas.style.left = `${Math.floor((w - cssW) / 2)}px`;
+    canvas.style.top = `${Math.floor((h - cssH) / 2)}px`;
     camera.aspect = iw / ih;
     camera.updateProjectionMatrix();
   }
@@ -374,6 +402,37 @@ export function createRenderer(canvas) {
       puff.scale.setScalar(Math.max(0.3, grow));
     });
 
+    birds.forEach((bird) => { bird.visible = false; });
+    renderer.render(scene, camera);
+  }
+
+  function renderMenu(time) {
+    figures.forEach((entry) => { entry.rig.visible = false; });
+    if (viewmodel) viewmodel.visible = false;
+    puffs.forEach((puff) => { puff.visible = false; });
+    camera.fov = 56;
+    camera.updateProjectionMatrix();
+    const drift = Math.sin(time * 0.17);
+    const driftB = Math.sin(time * 0.11 + 1.2);
+    camera.position.set(26 + drift * 0.35, 2.05, 1.1 + driftB * 0.3);
+    camera.rotation.y = Math.PI / 2 + 0.04 + drift * 0.025;
+    camera.rotation.x = -0.07 + driftB * 0.01;
+    camera.rotation.z = 0;
+    mats.water.uniforms.uvOffset.value.set(time * 0.07, time * 0.025);
+    birds.forEach((bird, i) => {
+      const span = (time * 0.35 + i * 18) % 46;
+      bird.visible = true;
+      bird.position.set(-8 + i * 6, 11 + Math.sin(time * 1.4 + i) * 0.35, -16 + span);
+      bird.rotation.y = -0.4;
+    });
+    chimneys.forEach((chimney, i) => {
+      const puff = puffs[i];
+      const rise = (time * 0.55 + i * 0.7) % 2.4;
+      puff.visible = true;
+      puff.position.set(chimney.x + Math.sin(time + i) * 0.15, chimney.y + rise, chimney.z);
+      puff.lookAt(camera.position);
+      puff.scale.setScalar(0.45 + rise * 0.35);
+    });
     renderer.render(scene, camera);
   }
 
@@ -388,5 +447,5 @@ export function createRenderer(canvas) {
   }
 
   resize();
-  return { resize, render, punch, hurt };
+  return { resize, render, renderMenu, punch, hurt };
 }
