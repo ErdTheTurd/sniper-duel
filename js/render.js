@@ -1,232 +1,392 @@
-import { directionFromAngles } from "./ballistics.js";
-import { eyeOf } from "./bodies.js";
-import { CHEST, soldierMarkup } from "./figures.js";
-import { S, farPlate, forePlate, hillPlate, nearPlate, plateX, plateY, riverPlate, skyPlate } from "./plates.js";
+import * as THREE from "three";
+import { WORLD } from "./world.js";
+import { FOG, makeTextures } from "./tex.js";
 
-const INK = "#1a1612";
-const PAPER = "#f3ead7";
-const BLOOD = "#8c2f2a";
+const FOG_COLOR = new THREE.Color().setRGB(FOG[0] / 255, FOG[1] / 255, FOG[2] / 255, THREE.SRGBColorSpace);
+const SKY_COLOR = new THREE.Color().setRGB(0.42, 0.52, 0.56, THREE.SRGBColorSpace);
+const LIGHT = new THREE.Vector3(-0.45, 0.82, 0.28).normalize();
 
-function wrap(yaw) {
-  let a = yaw;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
+const VERT = `
+varying vec3 vN;
+varying vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`;
+
+const FRAG = `
+uniform sampler2D map;
+uniform sampler2D dither;
+uniform vec3 tint;
+uniform vec3 lightDir;
+uniform vec3 fogColor;
+uniform float fogNear;
+uniform float fogFar;
+uniform float uvScale;
+uniform vec2 uvOffset;
+varying vec3 vN;
+varying vec3 vWorld;
+void main() {
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 an = abs(n);
+  vec2 uv;
+  if (an.y >= an.x && an.y >= an.z) uv = vWorld.xz;
+  else if (an.x >= an.z) uv = vWorld.zy;
+  else uv = vWorld.xy;
+  vec3 albedo = texture2D(map, uv * uvScale + uvOffset).rgb * tint;
+  float ndl = max(dot(n, normalize(lightDir)), 0.0);
+  float dith = texture2D(dither, gl_FragCoord.xy / 4.0).r;
+  float lit = ndl + (dith - 0.5) * 0.18;
+  float band = floor(clamp(lit, 0.0, 0.999) * 3.0) / 3.0;
+  vec3 col = albedo * (0.48 + 0.62 * band);
+  float dist = distance(cameraPosition, vWorld);
+  float fog = clamp((dist - fogNear) / (fogFar - fogNear), 0.0, 1.0);
+  fog = floor(fog * 5.0) / 5.0;
+  col = mix(col, fogColor, fog);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+function flatGeo(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  g.computeVertexNormals();
+  return g;
 }
 
-function projectPoint(x, y, z, eye, refX) {
-  const dx = x - eye.x;
-  const dy = y - eye.y;
-  const dz = z - eye.z;
-  if (Math.abs(dx) < 0.35) return null;
-  const u = (refX - eye.x) / dx;
-  if (u < 0.2 || u > 12) return null;
-  return { z: eye.z + u * dz, y: eye.y + u * dy };
+function makeMaterial(map, tint, fogNear, fogFar, dither) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      map: { value: map },
+      dither: { value: dither },
+      tint: { value: tint },
+      lightDir: { value: LIGHT.clone() },
+      fogColor: { value: FOG_COLOR.clone() },
+      fogNear: { value: fogNear },
+      fogFar: { value: fogFar },
+      uvScale: { value: 1.6 },
+      uvOffset: { value: new THREE.Vector2() },
+    },
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+  });
 }
 
-export function createRenderer(view) {
-  const piece = document.getElementById("piece");
-  let built = false;
+function ditherTex() {
+  const values = [0, 128, 32, 160, 192, 64, 224, 96, 48, 176, 16, 144, 240, 112, 208, 80];
+  const data = new Uint8Array(16 * 4);
+  for (let i = 0; i < 16; i++) {
+    data[i * 4] = values[i];
+    data[i * 4 + 1] = values[i];
+    data[i * 4 + 2] = values[i];
+    data[i * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, 4, 4);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const KIND_MAP = {
+  plaster: "plaster",
+  stone: "stone",
+  path: "mud",
+  earth: "grass",
+  timber: "tile",
+  wood: "wood",
+  rubble: "stone",
+  iron: "metal",
+  hedge: "hedge",
+  water: "water",
+  paper: "plaster",
+  ink: "metal",
+  blood: "blood",
+  shadow: "mud",
+};
+
+function skipItem(item) {
+  if (item.kind === "cloud" || item.kind === "shadow") return true;
+  if (item.kind === "ink" && item.y > 8) return true;
+  if (item.shape === "circle" && item.y > 12) return true;
+  if (item.y < 0.2 && item.h < 0.12 && (item.kind === "stone" || item.kind === "rubble" || item.kind === "path")) return true;
+  return false;
+}
+
+function geoFor(item) {
+  if (item.shape === "cyl") return flatGeo(new THREE.CylinderGeometry(item.w, item.w2 || item.w, item.h, Math.min(item.seg || 6, 8)));
+  if (item.shape === "cone") return flatGeo(new THREE.ConeGeometry(item.w, item.h, Math.min(item.seg || 5, 7)));
+  if (item.shape === "sphere") return flatGeo(new THREE.SphereGeometry(item.w, 7, 5));
+  if (item.shape === "torus") return flatGeo(new THREE.TorusGeometry(item.w, Math.max(0.02, item.h), 4, 8));
+  if (item.shape === "circle") return new THREE.CircleGeometry(item.w, 8);
+  return flatGeo(new THREE.BoxGeometry(item.w, item.h, item.d));
+}
+
+function buildSoldier(plate, mats) {
+  const rig = new THREE.Group();
+  const german = plate.side === "german";
+  const cloth = german ? mats.field : mats.olive;
+  const legL = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.16, 0.72, 0.16)), cloth);
+  legL.position.set(-0.1, 0.36, 0);
+  const legR = legL.clone();
+  legR.position.x = 0.1;
+  const boot = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.18, 0.1, 0.26)), mats.metal);
+  boot.position.set(-0.1, 0.05, 0.02);
+  const bootR = boot.clone();
+  bootR.position.x = 0.1;
+  const torso = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.46, 0.52, 0.24)), cloth);
+  torso.position.set(0, 1.02, 0);
+  rig.add(legL, legR, boot, bootR, torso);
+  if (!german) {
+    const pocket = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.12, 0.1, 0.04)), mats.oliveDark);
+    pocket.position.set(-0.12, 1.0, -0.12);
+    const pocketR = pocket.clone();
+    pocketR.position.x = 0.12;
+    rig.add(pocket, pocketR);
+  } else {
+    const collar = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.28, 0.08, 0.16)), cloth);
+    collar.position.set(0, 1.32, 0);
+    rig.add(collar);
+  }
+  const head = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.2, 0.22, 0.18)), mats.skin);
+  head.position.set(0, 1.52, 0);
+  const eye = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.05, 0.025, 0.02)), mats.metal);
+  eye.position.set(-0.05, 1.54, -0.09);
+  const eyeR = eye.clone();
+  eyeR.position.x = 0.05;
+  rig.add(head, eye, eyeR);
+  if (plate.hair >= 3) {
+    const beard = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.16, 0.08, 0.06)), mats.wood);
+    beard.position.set(0, 1.4, -0.06);
+    rig.add(beard);
+  }
+  if (german && plate.helmet !== 2) {
+    const dome = new THREE.Mesh(flatGeo(new THREE.SphereGeometry(0.14, 7, 5)), mats.metal);
+    dome.position.set(0, 1.7, 0);
+    const skirt = new THREE.Mesh(flatGeo(new THREE.CylinderGeometry(0.2, 0.13, 0.08, 7)), mats.metal);
+    skirt.position.set(0, 1.6, 0);
+    rig.add(dome, skirt);
+  } else if (!german && plate.helmet !== 2) {
+    const dome = new THREE.Mesh(flatGeo(new THREE.SphereGeometry(0.13, 7, 5)), mats.metal);
+    dome.scale.y = 0.75;
+    dome.position.set(0, 1.68, 0);
+    const brim = new THREE.Mesh(flatGeo(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 8)), mats.metal);
+    brim.position.set(0, 1.6, 0);
+    rig.add(dome, brim);
+  } else {
+    const cap = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.26, 0.08, 0.22)), mats.metal);
+    cap.position.set(0, 1.66, 0);
+    rig.add(cap);
+  }
+  if (plate.scarf > 0) {
+    const mat = plate.scarf === 1 ? mats.blood : plate.scarf === 3 ? mats.plaster : mats.metal;
+    const scarf = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.24, 0.06, 0.16)), mat);
+    scarf.position.set(0, 1.34, -0.02);
+    rig.add(scarf);
+  }
+  const stock = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.06, 0.08, 0.36)), mats.wood);
+  stock.position.set(0.18, 1.02, 0.02);
+  const barrel = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.03, 0.03, 0.62)), mats.metal);
+  barrel.position.set(0.18, 1.06, -0.32);
+  rig.add(stock, barrel);
+  return rig;
+}
+
+function buildViewmodel(mats) {
+  const vm = new THREE.Group();
+  const stock = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.08, 0.1, 0.42)), mats.wood);
+  stock.position.set(0, -0.02, 0.1);
+  const barrel = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.03, 0.03, 0.7)), mats.metal);
+  barrel.position.set(0, 0.02, -0.42);
+  const hand = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.07, 0.06, 0.08)), mats.skin);
+  hand.position.set(0, -0.02, -0.16);
+  const flash = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.12, 0.08, 0.04)), mats.flash);
+  flash.position.set(0, 0.02, -0.78);
+  flash.name = "flash";
+  flash.visible = false;
+  vm.add(stock, barrel, hand, flash);
+  return vm;
+}
+
+export function createRenderer(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setClearColor(SKY_COLOR, 1);
+  const scene = new THREE.Scene();
+  scene.background = SKY_COLOR;
+  scene.fog = new THREE.Fog(FOG_COLOR, 40, 145);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 320);
+  camera.rotation.order = "YXZ";
+  scene.add(camera);
+
+  const textures = makeTextures();
+  const dither = ditherTex();
+  const white = new THREE.Color(1, 1, 1);
+  const mats = {};
+  const kindTex = {
+    plaster: textures.plaster,
+    stone: textures.stone,
+    tile: textures.tile,
+    wood: textures.wood,
+    grass: textures.grass,
+    mud: textures.mud,
+    hedge: textures.hedge,
+    water: textures.water,
+    metal: textures.metal,
+    olive: textures.olive,
+    field: textures.field,
+    skin: textures.skin,
+    blood: textures.blood,
+  };
+  for (const [name, map] of Object.entries(kindTex)) {
+    mats[name] = makeMaterial(map, white, 36, 150, dither);
+  }
+  mats.oliveDark = makeMaterial(textures.olive, new THREE.Color(0.72, 0.74, 0.62), 36, 150, dither);
+  mats.flash = new THREE.MeshBasicMaterial({ color: 0xf2e2b0 });
+  mats.smoke = new THREE.MeshBasicMaterial({ map: textures.smoke, transparent: true, depthWrite: false });
+
+  const staticGroup = new THREE.Group();
+  scene.add(staticGroup);
+  const waterMeshes = [];
+  for (const item of WORLD.items) {
+    if (skipItem(item)) continue;
+    let key = KIND_MAP[item.kind] || "stone";
+    if (item.kind === "timber") key = item.h < 0.35 && item.y > 2.2 ? "tile" : "wood";
+    const mesh = new THREE.Mesh(geoFor(item), mats[key] || mats.stone);
+    mesh.position.set(item.x, item.y, item.z);
+    if (item.rx) mesh.rotation.x = item.rx;
+    if (item.ry) mesh.rotation.y = item.ry;
+    if (item.rz) mesh.rotation.z = item.rz;
+    staticGroup.add(mesh);
+    if (item.kind === "water") waterMeshes.push(mesh);
+  }
+
+  const figures = new Map();
+  let viewmodel = null;
+  let plateKey = "";
+  const puffs = [];
+  for (let i = 0; i < 12; i++) {
+    const puff = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), mats.smoke);
+    puff.visible = false;
+    scene.add(puff);
+    puffs.push(puff);
+  }
+
   let kick = 0;
   let shake = 0;
   let shakeT = 0;
-  let rifleKey = "";
+  let fov = 62;
 
-  function ensure() {
-    if (built) return;
-    view.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    view.innerHTML = `${skyPlate()}${hillPlate()}${farPlate()}<g id="actors"></g>${riverPlate()}${nearPlate()}${forePlate()}<g id="fx"></g>`;
-    built = true;
+  function resize() {
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    const ih = 400;
+    const iw = Math.max(1, Math.round(ih * (w / h)));
+    renderer.setPixelRatio(1);
+    renderer.setSize(iw, ih, false);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    camera.aspect = iw / ih;
+    camera.updateProjectionMatrix();
   }
 
-  function resize() {}
-
-  function aimCenter(eye, yaw, pitch, refX) {
-    const dir = directionFromAngles(yaw, pitch);
-    const across = (refX - eye.x) * dir.x;
-    if (across > 0 && Math.abs(dir.x) > 0.18) {
-      const t = (refX - eye.x) / dir.x;
-      if (t > 4 && t < 220) {
-        return { z: eye.z + t * dir.z, y: eye.y + t * dir.y, dir, geometric: true };
-      }
+  function ensureFigure(s) {
+    const key = `${s.plate.side}:${s.plate.helmet}:${s.plate.scarf}:${s.plate.hair}:${s.plate.cloth}`;
+    let entry = figures.get(s.id);
+    if (!entry || entry.key !== key) {
+      if (entry) scene.remove(entry.rig);
+      const rig = buildSoldier(s.plate, mats);
+      scene.add(rig);
+      entry = { key, rig };
+      figures.set(s.id, entry);
     }
-    const base = refX > eye.x ? -Math.PI / 2 : Math.PI / 2;
-    const dYaw = wrap(yaw - base);
-    return {
-      z: eye.z + Math.sin(dYaw) * 34,
-      y: eye.y + Math.sin(pitch) * 18,
-      dir,
-      geometric: false,
-    };
-  }
-
-  function layerDelta(planeX, eye, hit, dir) {
-    if (!hit.geometric || Math.abs(dir.x) < 0.18) {
-      const base = planeX > eye.x ? -Math.PI / 2 : Math.PI / 2;
-      const dYaw = wrap((Math.atan2(-dir.x, -dir.z) || 0) - base);
-      const depth = Math.abs(planeX - eye.x);
-      const far = Math.max(30, Math.abs((hit.z - eye.z) || 70));
-      const pull = 1 - Math.min(1.15, depth / far);
-      return { x: -dYaw * pull * 280, y: 0 };
-    }
-    const t = (planeX - eye.x) / dir.x;
-    if (t < 1 || t > 320) return { x: 0, y: 0 };
-    const lz = eye.z + t * dir.z;
-    const ly = eye.y + t * dir.y;
-    return { x: plateX(hit.z) - plateX(lz), y: plateY(hit.y) - plateY(ly) };
-  }
-
-  function syncRifle(plate, w, h) {
-    const key = `${plate.side}:${plate.wrap}:${plate.scarf}`;
-    if (key === rifleKey && piece.querySelector("#rifle")) return;
-    rifleKey = key;
-    const band = plate.wrap === 1 ? BLOOD : plate.wrap === 2 ? INK : plate.wrap === 3 ? PAPER : INK;
-    const cuff = plate.scarf === 1 ? BLOOD : INK;
-    piece.innerHTML = `<g id="rifle">
-      <path fill="${BLOOD}" transform="translate(-8,6)" d="M40 78 L210 70 L214 96 L46 104 Z"/>
-      <path fill="${INK}" d="M18 92 L46 78 L168 70 L188 86 L170 98 L40 108 Z"/>
-      <path fill="${PAPER}" d="M58 86 L120 80 L116 92 L54 98 Z"/>
-      <path fill="${PAPER}" d="M78 90 L104 86 L100 94 L76 98 Z"/>
-      <path fill="${INK}" d="M160 74 L430 62 L436 84 L168 98 Z"/>
-      <path fill="${PAPER}" d="M250 70 L310 66 L308 78 L248 82 Z"/>
-      <path fill="${band}" d="M300 64 L368 60 L372 82 L304 86 Z"/>
-      <path fill="${INK}" d="M188 96 L210 150 L168 156 L150 108 Z"/>
-      <path fill="${PAPER}" d="M176 118 L198 114 L194 132 L172 136 Z"/>
-      <path fill="${PAPER}" d="M210 78 L248 108 L232 118 L196 90 Z"/>
-      <path fill="${cuff}" d="M196 96 L248 88 L252 104 L200 112 Z"/>
-      <path fill="${INK}" d="M228 100 L286 132 L270 146 L214 114 Z"/>
-      <path id="muzzle" fill="${PAPER}" d="M420 58 L454 48 L458 70 L424 74 Z" opacity="0"/>
-    </g>`;
-    piece.setAttribute("viewBox", `0 0 ${w || 1200} ${h || 700}`);
+    return entry.rig;
   }
 
   function render(sim) {
     if (!sim || !sim.player) return;
-    ensure();
-    const w = view.clientWidth || window.innerWidth;
-    const h = view.clientHeight || window.innerHeight;
-    if (w < 2 || h < 2) return;
     const player = sim.player;
-    const eye = eyeOf(player);
-    const look = player.side === "german" ? -1 : 1;
-    const refX = eye.x + look * 72;
-    const yaw = player.aimYaw;
-    const pitch = player.aimPitch;
-    const hit = aimCenter(eye, yaw, pitch, refX);
-    kick *= 0.82;
+    const key = `${player.plate.side}:${player.plate.wrap}`;
+    if (key !== plateKey || !viewmodel) {
+      if (viewmodel) camera.remove(viewmodel);
+      viewmodel = buildViewmodel(mats);
+      viewmodel.position.set(0.22, -0.28, -0.45);
+      camera.add(viewmodel);
+      plateKey = key;
+    }
+    const eyeY = player.y + (player.stance === "prone" ? 0.38 : player.stance === "crouch" ? 1.04 : 1.6);
+    const targetFov = player.scoped ? 13.5 : 62;
+    fov += (targetFov - fov) * 0.28;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    kick *= 0.8;
     shake *= 0.84;
     shakeT += 1;
-    const jx = Math.sin(shakeT * 1.7) * shake * 7;
-    const jy = Math.cos(shakeT * 2.1) * shake * 5;
-    const halfW = (player.scoped ? 18 * S * (13.5 / 62) : 18 * S);
-    const halfH = halfW * (h / w);
-    const cx = plateX(hit.z) + jx;
-    const cy = plateY(hit.y) - kick * 90 + jy;
-    view.setAttribute("viewBox", `${cx - halfW} ${cy - halfH} ${halfW * 2} ${halfH * 2}`);
-    view.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    const bob = player.scoped ? 0 : Math.sin(sim.time * 8) * Math.min(0.03, player.speed * 0.01);
+    const sx = Math.sin(shakeT * 1.7) * shake * 0.03;
+    const sy = Math.cos(shakeT * 2.2) * shake * 0.02;
+    camera.position.set(player.x + sx, eyeY + bob + sy, player.z);
+    camera.rotation.y = player.aimYaw;
+    camera.rotation.x = player.aimPitch - kick;
+    camera.rotation.z = Math.sin(shakeT) * shake * 0.01;
 
-    const planes = [
-      ["layer-sky", eye.x + look * 190],
-      ["layer-hills", eye.x + look * 120],
-      ["layer-far", refX],
-      ["layer-river", look > 0 ? 2 : -2],
-      ["layer-near", eye.x + look * 14],
-      ["layer-fore", eye.x + look * 4],
-    ];
-    for (const [id, planeX] of planes) {
-      const node = view.querySelector(`#${id}`);
-      if (!node) continue;
-      const d = layerDelta(planeX, eye, hit, hit.dir);
-      node.setAttribute("transform", `translate(${d.x.toFixed(2)} ${d.y.toFixed(2)})`);
-    }
-
-    const t = sim.time || 0;
-    view.querySelectorAll(".bird").forEach((node) => {
-      const i = Number(node.dataset.i) || 0;
-      const x = Math.sin(t * 0.33 + i * 1.7) * (18 + i * 4);
-      const y = Math.sin(t * 0.9 + i) * 5;
-      node.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-    });
-    view.querySelectorAll(".ripple").forEach((node) => {
-      const i = Number(node.dataset.i) || 0;
-      const x = Math.sin(t * 0.55 + i * 0.8) * (5 + (i % 3) * 2);
-      const y = Math.sin(t * 0.85 + i * 1.4) * 1.6;
-      node.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-    });
-    view.querySelectorAll(".smoke").forEach((node) => {
-      const i = Number(node.dataset.i) || 0;
-      const x = Math.sin(t * 0.4 + i) * 8 + (t * 7 + i * 12) % 26;
-      const y = -((t * 10 + i * 5) % 22);
-      node.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-    });
-    view.querySelectorAll(".grass").forEach((node) => {
-      const i = Number(node.dataset.i) || 0;
-      const y = Math.sin(t * 1.3 + i * 0.9) * 3.2;
-      const x = Math.sin(t * 0.8 + i) * 1.4;
-      node.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-    });
-
-    const actors = view.querySelector("#actors");
-    const bodies = [];
+    const alive = new Set();
     for (const s of sim.soldiers) {
-      if (s.id === "player") continue;
-      const chestY = s.y + (s.stance === "prone" ? 0.28 : s.stance === "crouch" ? 0.78 : CHEST);
-      const proj = projectPoint(s.x, chestY, s.z, eye, refX);
-      if (!proj) continue;
-      if (proj.z < -70 || proj.z > 70) continue;
-      const hiding = s.ai && s.ai.state === "hide";
-      const sink = s.stance === "prone" ? 16 : hiding ? 11 : s.stance === "crouch" ? 4 : 0;
-      const squash = s.stance === "prone" ? 0.42 : s.stance === "crouch" ? 0.78 : 1;
-      const px = plateX(proj.z);
-      const py = plateY(proj.y) + sink;
-      const tip = (s.downT || 0) * 78;
-      const glint = s.alive && s.scoped
-        ? `<path fill="${BLOOD}" transform="translate(0.04,0.03)" d="M-0.04 1.72 L0.02 1.66 L0.06 1.74 L0 1.8 Z"/>`
-        : "";
-      bodies.push(`<g transform="translate(${px.toFixed(2)} ${py.toFixed(2)}) rotate(${tip.toFixed(1)}) scale(${S} ${(-S * squash).toFixed(2)}) translate(0 ${-CHEST})">${soldierMarkup(s.plate)}${glint}</g>`);
+      alive.add(s.id);
+      const rig = ensureFigure(s);
+      rig.visible = s.id !== "player";
+      if (!rig.visible) continue;
+      const drop = s.stance === "crouch" ? 0.28 : 0;
+      rig.position.set(s.x, s.y - drop, s.z);
+      rig.rotation.set(s.stance === "prone" ? -1.15 : 0, s.yaw, (s.downT || 0) * 1.2);
+      if (s.stance === "prone") rig.position.y = s.y + 0.28;
     }
-    actors.innerHTML = bodies.join("");
-
-    const fx = view.querySelector("#fx");
-    const marks = [];
-    for (const b of sim.bullets) {
-      const a = projectPoint(b.px, b.py, b.pz, eye, refX);
-      const c = projectPoint(b.x, b.y, b.z, eye, refX);
-      if (!a || !c) continue;
-      marks.push(`<path fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="square" d="M${plateX(a.z).toFixed(1)} ${plateY(a.y).toFixed(1)} L${plateX(c.z).toFixed(1)} ${plateY(c.y).toFixed(1)}"/>`);
-    }
-    for (const m of sim.impacts) {
-      const p = projectPoint(m.x, m.y, m.z, eye, refX);
-      if (!p) continue;
-      const x = plateX(p.z);
-      const y = plateY(p.y);
-      marks.push(`<path fill="${INK}" d="M${x - 4} ${y} L${x + 2} ${y - 5} L${x + 5} ${y + 1} L${x - 1} ${y + 4} Z"/>`);
-    }
-    fx.innerHTML = marks.join("");
-
-    if (piece) {
-      syncRifle(player.plate, w, h);
-      piece.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      piece.toggleAttribute("hidden", player.scoped || !player.alive);
-      const rifle = piece.querySelector("#rifle");
-      if (rifle) {
-        const bob = player.scoped ? 0 : Math.sin((sim.time || 0) * 2.2) * Math.min(8, player.speed * 2);
-        rifle.setAttribute("transform", `translate(${(w * 0.58 + kick * 30).toFixed(1)} ${(h * 0.62 + kick * 140 + bob).toFixed(1)}) scale(${(w / 1100).toFixed(3)})`);
+    for (const id of [...figures.keys()]) {
+      if (!alive.has(id)) {
+        scene.remove(figures.get(id).rig);
+        figures.delete(id);
       }
-      const muzzle = piece.querySelector("#muzzle");
-      if (muzzle) muzzle.setAttribute("opacity", player.flash > 0.02 ? "1" : "0");
     }
+
+    if (viewmodel) {
+      viewmodel.visible = !player.scoped && player.alive;
+      const flash = viewmodel.getObjectByName("flash");
+      if (flash) flash.visible = player.flash > 0.02;
+      viewmodel.position.z = -0.45 - kick * 0.4;
+      viewmodel.rotation.x = kick * 1.2;
+    }
+
+    const scroll = (sim.time || 0) * 0.08;
+    mats.water.uniforms.uvOffset.value.set(scroll, scroll * 0.3);
+
+    puffs.forEach((p) => { p.visible = false; });
+    sim.impacts.forEach((mark, i) => {
+      const puff = puffs[i % puffs.length];
+      puff.visible = true;
+      puff.position.set(mark.x, mark.y, mark.z);
+      puff.lookAt(camera.position);
+      const grow = mark.life > 1 ? (8 - mark.life) * 0.15 : 0.4;
+      puff.scale.setScalar(Math.max(0.3, grow));
+    });
+
+    renderer.render(scene, camera);
   }
 
   function punch(amount) {
-    kick = Math.min(0.07, kick + amount);
-    shake = Math.min(1, shake + amount * 14);
+    kick = Math.min(0.08, kick + amount);
+    shake = Math.min(1, shake + amount * 12);
   }
 
   function hurt() {
-    shake = Math.min(1, shake + 0.7);
-    kick = Math.min(0.07, kick + 0.02);
+    shake = Math.min(1, shake + 0.65);
+    kick = Math.min(0.08, kick + 0.02);
   }
 
+  resize();
   return { resize, render, punch, hurt };
 }

@@ -49,24 +49,23 @@ export function createUI(stage, hud, scope, hooks) {
     const plate = hooks.loadPlate();
     const saved = plate
       ? `<div class="saved-row">${portraitSvg(plate, "menu-face")}<div><p class="who">${displayName(plate)}</p><p>${plate.side === "german" ? "German" : "American"} rifleman</p></div></div>`
-      : `<p class="note">No plate cut yet. The river will not take a blank.</p>`;
+      : `<p class="note">No soldier on file.</p>`;
     const node = el(`<section class="sheet menu">
-      <div class="spine">Plate I · Viremont · A field study</div>
+      <div class="spine">VIREMONT // FIELD MAP</div>
       <div>
-        <p class="kicker">Two banks, one river</p>
-        <h1 class="display"><span class="ghost">Sniper</span><span class="ink">Sniper</span></h1>
-        <h1 class="display second"><span class="ghost">Duel</span><span class="ink">Duel</span></h1>
+        <p class="kicker">West bank / East bank</p>
+        <h1 class="display">Sniper Duel</h1>
         <hr class="rule">
-        <p class="deck">A long rifle, a breath, and the far bank. Americans and Germans. One shot puts a soldier down. First to three rounds. You are what you are.</p>
+        <p class="deck">One shot drops a soldier. First to three. Americans and Germans. Neither side is the villain.</p>
         <div class="orders">
-          <button data-go="create"><b>I</b><span>Cut a soldier</span></button>
-          <button data-go="duel"><b>II</b><span>Duel, one rifle</span></button>
-          <button data-go="team"><b>III</b><span>Team, three rifles</span></button>
-          <button data-go="controls"><b>IV</b><span>The handling</span></button>
+          <button data-go="create"><b>1</b><span>Soldier</span></button>
+          <button data-go="duel"><b>2</b><span>Duel</span></button>
+          <button data-go="team"><b>3</b><span>Team</span></button>
+          <button data-go="controls"><b>4</b><span>Controls</span></button>
         </div>
         ${saved}
       </div>
-      <div class="menu-plate">${villagePlate()}<p class="caption">Viremont. The bridge does not quite meet.</p></div>
+      <div class="menu-plate">${villagePlate()}<p class="caption">Viremont. Bridge is out.</p></div>
     </section>`);
     node.querySelectorAll("[data-go]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -97,23 +96,23 @@ export function createUI(stage, hud, scope, hooks) {
   function creatorNode() {
     const plate = normalizePlate(draft);
     const node = el(`<section class="sheet creator">
-      <p class="kicker">You are what you are.</p>
-      <h2>Cut a soldier</h2>
+      <p class="kicker">Dog tag</p>
+      <h2>Soldier</h2>
       <div class="creator-grid">
         <div>
-          <label class="field"><span>Name, as it will be called across the river</span>
+          <label class="field"><span>Name</span>
             <input id="soldier-name" maxlength="18" value="${escapeAttr(plate.name)}" autocomplete="off">
           </label>
           <div class="orders">
             <button type="button" class="${plate.side === "american" ? "on" : ""}" data-side="american"><b>W</b><span>American<small>west bank</small></span></button>
             <button type="button" class="${plate.side === "german" ? "on" : ""}" data-side="german"><b>E</b><span>German<small>east bank</small></span></button>
           </div>
-          <p class="note">Neither bank is the villain of the plate. The river does not care.</p>
+          <p class="note">Neither side is the villain.</p>
         </div>
         <div class="proof">
           <div class="portrait">${portraitSvg(plate, "proof")}</div>
           <p class="plate-name">${displayName(plate)}</p>
-          <p class="plate-side">${plate.side === "german" ? "German" : "American"}, long rifle</p>
+          <p class="plate-side">${plate.side === "german" ? "German" : "American"} rifle</p>
           <div class="rifle">${rifleSvg(plate)}</div>
         </div>
         <div>
@@ -130,9 +129,9 @@ export function createUI(stage, hud, scope, hooks) {
         </div>
       </div>
       <div class="orders foot">
-        <button data-act="proof"><b>A</b><span>Pull a proof</span></button>
-        <button data-act="keep"><b>B</b><span>Keep this plate</span></button>
-        <button data-act="back"><b>C</b><span>Return</span></button>
+        <button data-act="proof"><b>A</b><span>Random</span></button>
+        <button data-act="keep"><b>B</b><span>Save</span></button>
+        <button data-act="back"><b>C</b><span>Back</span></button>
       </div>
     </section>`);
     const input = node.querySelector("#soldier-name");
@@ -177,20 +176,20 @@ export function createUI(stage, hud, scope, hooks) {
     const vol = [0, 1, 2, 3, 4].map((i) =>
       `<button type="button" class="tick${settings.volume === i ? " on" : ""}" data-vol="${i}">${i + 1}</button>`).join("");
     const node = el(`<section class="sheet controls">
-      <p class="kicker">A specimen of the handling</p>
-      <h2>How the rifle is held</h2>
+      <p class="kicker">Field manual</p>
+      <h2>Controls</h2>
       <div class="spec">
-        <b>W A S D</b><span>Walk the bank</span>
-        <b>Mouse</b><span>Look. The picture asks for the cursor when a round is live.</span>
-        <b>Right</b><span>Glass. Hold to scope.</span>
-        <b>Left</b><span>Fire. The bolt takes its time.</span>
-        <b>Shift</b><span>Hold the breath, while the glass is up.</span>
-        <b>Ctrl</b><span>Crouch, and again to stand.</span>
-        <b>C</b><span>Go prone, and again to rise.</span>
-        <b>Space</b><span>Jump. The bridge has a gap.</span>
-        <b>R</b><span>Work the magazine. Five rounds.</span>
-        <b>Esc</b><span>Set the rifle down.</span>
-        <b>Clock</b><span>A round is timed. When it runs out, both banks are pushed off their cover.</span>
+        <b>W A S D</b><span>Move</span>
+        <b>Mouse</b><span>Look. Click the view to capture the cursor.</span>
+        <b>Right</b><span>Scope</span>
+        <b>Left</b><span>Fire. Work the bolt.</span>
+        <b>Shift</b><span>Hold breath while scoped.</span>
+        <b>Ctrl</b><span>Crouch</span>
+        <b>C</b><span>Prone</span>
+        <b>Space</b><span>Jump</span>
+        <b>R</b><span>Reload. Five rounds.</span>
+        <b>Esc</b><span>Pause</span>
+        <b>Clock</b><span>Rounds are timed, then both sides are pushed in.</span>
       </div>
       <p>Look, from the hip</p>
       <div class="ticks" data-kind="sense">${sense}</div>
@@ -199,10 +198,10 @@ export function createUI(stage, hud, scope, hooks) {
       <p>Sound</p>
       <div class="ticks" data-kind="vol">${vol}</div>
       <div class="orders foot">
-        <button data-invert="${settings.invert ? "1" : "0"}"><b>${settings.invert ? "Inv" : "Ord"}</b><span>${settings.invert ? "Look is inverted" : "Look is ordinary"}</span></button>
-        <button data-act="back"><b>C</b><span>Return</span></button>
+        <button data-invert="${settings.invert ? "1" : "0"}"><b>${settings.invert ? "Inv" : "Y"}</b><span>${settings.invert ? "Inverted" : "Normal look"}</span></button>
+        <button data-act="back"><b>C</b><span>Back</span></button>
       </div>
-      <p class="note">Best of five. A round ends when one bank is down. If the close runs out with both banks still up, the side with more rifles standing takes it. Even numbers are a blank.</p>
+      <p class="note">Best of five. A round ends when a side is down, or when the clock closes. An even close scores nothing.</p>
     </section>`);
     node.querySelectorAll("[data-sense]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -238,44 +237,46 @@ export function createUI(stage, hud, scope, hooks) {
   }
 
   function buildScope() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const cx = w / 2;
-    const cy = h / 2;
-    const r = Math.min(w, h) * 0.36;
-    const wobble = (a) => {
-      const j = Math.sin(a * 5) * 14 + Math.sin(a * 11) * 7 + Math.cos(a * 2.2) * 5;
-      const bite = Math.sin(a * 8.5) > 0.93 ? -22 : 0;
-      return [cx + Math.cos(a) * (r + j + bite), cy + Math.sin(a) * (r * 0.98 + j * 0.75 + bite)];
-    };
-    let d = "";
-    for (let i = 0; i <= 64; i++) {
-      const [x, y] = wobble((i / 64) * Math.PI * 2);
-      d += `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)} `;
+    const iw = 320;
+    const ih = 200;
+    const canvas = document.createElement("canvas");
+    canvas.width = iw;
+    canvas.height = ih;
+    canvas.className = "scope-pixels";
+    const g = canvas.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = "#141210";
+    g.fillRect(0, 0, iw, ih);
+    g.globalCompositeOperation = "destination-out";
+    g.fillStyle = "#fff";
+    g.beginPath();
+    const cx = 160;
+    const cy = 96;
+    const r = 70;
+    for (let y = cy - r; y <= cy + r; y++) {
+      for (let x = cx - r; x <= cx + r; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        if (dx * dx + dy * dy <= r * r) g.fillRect(x, y, 1, 1);
+      }
     }
-    d += "Z";
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = "#1c1612";
+    g.fillRect(cx - 28, cy, 16, 1);
+    g.fillRect(cx + 12, cy, 16, 1);
+    g.fillRect(cx, cy - 28, 1, 16);
+    g.fillRect(cx, cy + 12, 1, 16);
     const fov = 13.5 * Math.PI / 180;
-    const marks = [100, 130, 160, 200].map((range) => {
+    g.fillStyle = "#d6c6a0";
+    [100, 130, 160, 200].forEach((range, i) => {
       const ang = holdover(range).angle;
-      const py = cy + (ang / fov) * h;
-      return `<line x1="${cx - 22}" y1="${py}" x2="${cx - 6}" y2="${py}" stroke="#f3ead7" stroke-width="4"/>
-        <line x1="${cx - 22}" y1="${py}" x2="${cx - 6}" y2="${py}" stroke="#1a1612" stroke-width="1.5"/>
-        <text x="${cx - 28}" y="${py + 4}" fill="#1a1612" stroke="#f3ead7" stroke-width="3" paint-order="stroke" font-size="13" text-anchor="end" font-family="Fell, serif">${range}</text>`;
-    }).join("");
-    scope.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-      <path fill="#1a1612" fill-rule="evenodd" d="M0 0 H${w} V${h} H0 Z ${d}"/>
-      <rect x="${cx - 2}" y="${cy - 2}" width="4" height="4" fill="#1a1612"/>
-      <g stroke-linecap="square">
-        <line x1="${cx - 78}" y1="${cy + 1}" x2="${cx - 12}" y2="${cy - 1}" stroke="#f3ead7" stroke-width="6"/>
-        <line x1="${cx + 12}" y1="${cy + 1}" x2="${cx + 76}" y2="${cy - 2}" stroke="#f3ead7" stroke-width="6"/>
-        <line x1="${cx + 1}" y1="${cy - 78}" x2="${cx - 1}" y2="${cy - 12}" stroke="#f3ead7" stroke-width="6"/>
-        <line x1="${cx - 78}" y1="${cy}" x2="${cx - 12}" y2="${cy}" stroke="#1a1612" stroke-width="2"/>
-        <line x1="${cx + 12}" y1="${cy}" x2="${cx + 76}" y2="${cy - 1}" stroke="#1a1612" stroke-width="2"/>
-        <line x1="${cx}" y1="${cy - 78}" x2="${cx}" y2="${cy - 12}" stroke="#1a1612" stroke-width="2"/>
-      </g>
-      ${marks}
-    </svg>
-    <div class="scope-read"><strong id="scope-range"></strong><span id="scope-drift"></span></div>`;
+      const py = Math.round(cy + (ang / fov) * ih);
+      g.fillRect(cx - 16, py, 6 + (i % 2), 1);
+    });
+    const read = document.createElement("div");
+    read.className = "scope-read";
+    read.innerHTML = `<strong id="scope-range"></strong><span id="scope-drift"></span>`;
+    scope.replaceChildren(canvas, read);
   }
 
   function note(text) {
