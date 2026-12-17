@@ -1,8 +1,13 @@
 import { flightY, solveSightPitch } from "../js/ballistics.js";
 import { stanceHeight } from "../js/bodies.js";
 import { blocked, moveBody, raycast } from "../js/collide.js";
-import { channelName, orderPacket } from "../js/net.js";
-import { createMatch, updateSim } from "../js/sim.js";
+import {
+  acceptOrder, applyNetEvent, blendLocal, blendPoses, channelName, createLoopback,
+  fillLineup, hostId, isRoomCode, isSniperChannel, lobbyFacts, makeRoomCode,
+  membersFromPresence, normalizeRoom, orderPacket, parseState, plateFromPresence,
+  presencePacket, roomChannel, sampleStream, sideOpen, statePacket, unseenNotes,
+} from "../js/net.js";
+import { adoptRifle, createMatch, createSharedMatch, updateSim } from "../js/sim.js";
 import { WORLD } from "../js/world.js";
 
 function assert(cond, msg) {
@@ -215,6 +220,152 @@ const packet = orderPacket({
   order: { mx: 1, mz: 0, jump: false, stance: "crouch", yaw: 0.2, pitch: 0, scope: true, breath: false, fire: false, reload: false },
 }, 4);
 assert(packet.kind === "order" && packet.scope === true && packet.seq === 4 && packet.id === "player", "order packet");
+
+assert(normalizeRoom("  ab-12 ") === "AB12", "room normalize");
+assert(isRoomCode("AB12") && isRoomCode("ABC123") && !isRoomCode("AB1") && !isRoomCode("ABCDEFG"), "room length");
+assert(roomChannel("ab12") === "sniper-duel:AB12", "room channel");
+assert(roomChannel("no") === "", "short code rejected");
+assert(roomChannel("bad room!!") === "sniper-duel:BADROO", "code clipped to six");
+assert(isSniperChannel(roomChannel("Q7K2")), "sniper channel");
+assert(!isSniperChannel("other-game:Q7K2"), "other game rejected");
+assert(!isSniperChannel("sniper-duel:no"), "short channel rejected");
+assert(!isSniperChannel("sniper-duel:Q7K2:extra"), "extra segment rejected");
+const coded = makeRoomCode(() => 0);
+assert(coded.length === 4 && /^[A-Z2-9]+$/.test(coded) && !/[01OI]/.test(coded), `room code ${coded}`);
+
+const plate = presencePacket(
+  { name: "Ellis", side: "german", face: 2, nose: 1, eyes: 2, brows: 3, hair: 4, scar: 1, helmet: 1, cloth: 2, scarf: 3, wrap: 2, quirk: 1 },
+  { id: "ab", host: true, ready: true, joinedAt: 5, mode: "team" },
+);
+assert(plate.side === "german" && plate.host === true && plate.hair === 4 && plate.wrap === 2 && plate.scarf === 3, "presence fields");
+assert(plateFromPresence(plate).face === 2 && plateFromPresence(plate).side === "german", "plate roundtrip");
+const roster = membersFromPresence({
+  ab: [plate],
+  cd: [{ id: "cd", name: "Keller", side: "american", host: false, joinedAt: 4, face: 1, helmet: 2, scarf: 1, wrap: 3, hair: 3 }],
+});
+assert(roster.length === 2 && roster[0].id === "cd" && roster[1].id === "ab", "presence order");
+assert(hostId(roster) === "ab", "flagged host");
+assert(hostId([
+  { id: "joiner", joinedAt: 50, host: true },
+  { id: "maker", joinedAt: 1, host: true },
+]) === "maker", "room maker stays host");
+assert(hostId([{ id: "b", joinedAt: 2, host: false }, { id: "a", joinedAt: 8, host: false }]) === "b", "earliest host");
+
+const duelRoom = [
+  { id: "late", side: "american", joinedAt: 1, host: false, name: "Morrow", plate: { name: "Morrow", side: "american" } },
+  { id: "host", side: "american", joinedAt: 9, host: true, name: "Ellis", plate: { name: "Ellis", side: "american", scarf: 2, helmet: 1, wrap: 2, hair: 4 } },
+  { id: "east", side: "german", joinedAt: 3, host: false, name: "Keller", plate: { name: "Keller", side: "american", face: 2, scarf: 1 } },
+];
+const facts = lobbyFacts(duelRoom, "duel", "host");
+assert(facts.seated.includes("host") && facts.seated.includes("east") && facts.waiting.includes("late"), `seating ${facts.seated} / ${facts.waiting}`);
+assert(facts.selfSeated && facts.west === 1 && facts.east === 1 && facts.holes === 0, "duel facts");
+assert(!sideOpen(duelRoom, "american", "duel", "late"), "west bank full");
+assert(sideOpen(duelRoom, "american", "team", "late"), "team still has a west post");
+const lineup = fillLineup(duelRoom, "duel", 42);
+const again = fillLineup(duelRoom, "duel", 42);
+assert(lineup.slots.length === 2 && lineup.slots.every((s) => !s.bot), "duel humans");
+assert(lineup.slots.find((s) => s.id === "host").plate.scarf === 2, "host plate kept");
+assert(lineup.slots.find((s) => s.id === "east").plate.side === "german", "seat side wins");
+assert(JSON.stringify(lineup.slots) === JSON.stringify(again.slots), "lineup stable");
+const teamLine = fillLineup([duelRoom[1]], "team", 7);
+assert(teamLine.slots.length === 6 && teamLine.slots.filter((s) => s.bot).length === 5, "team fills rifles");
+assert(JSON.stringify(teamLine.slots) === JSON.stringify(fillLineup([duelRoom[1]], "team", 7).slots), "bot plates stable");
+
+const soldier = {
+  id: "player",
+  netId: "host",
+  order: { mx: 1, mz: 0, jump: false, stance: "crouch", yaw: 0.2, pitch: 0, scope: true, breath: false, fire: false, reload: false },
+};
+let prevOrder = acceptOrder(null, orderPacket(soldier, 1, { shot: 0, hop: 0, load: 0 }));
+assert(prevOrder && prevOrder.fire === false && prevOrder.stance === "crouch" && prevOrder.id === "host", "first order");
+const dropped = orderPacket(soldier, 2, { shot: 1, hop: 0, load: 0 });
+const followed = orderPacket(soldier, 3, { shot: 1, hop: 0, load: 0 });
+const caught = acceptOrder(prevOrder, followed);
+assert(caught && caught.fire === true && caught.shot === 1, "dropped shot still counts");
+assert(acceptOrder(caught, dropped) === null, "stale order dropped");
+assert(acceptOrder(caught, orderPacket(soldier, 4, { shot: 1, hop: 0, load: 0 })).fire === false, "shot edge once");
+const aimed = acceptOrder(null, orderPacket(soldier, 1, { shot: 1, hop: 0, load: 0, match: 9, shotYaw: 1.25, shotPitch: -0.2 }));
+assert(aimed.fire === true && aimed.match === 9, "shot match");
+near(aimed.shotYaw, 1.25, 0.001, "shot aim yaw");
+const rematch = acceptOrder(aimed, orderPacket(soldier, 1, { shot: 0, hop: 0, load: 0, match: 10 }));
+assert(rematch && rematch.seq === 1 && rematch.fire === false && rematch.match === 10, "new match resets order seq");
+assert(parseState({ kind: "state", seq: 1, phase: "live", men: [null] }) === null, "null soldier rejected");
+assert(parseState({ kind: "state", seq: 1, phase: "live", men: [], marks: [null] }) === null, "null mark rejected");
+
+const wireSim = {
+  time: 1.25,
+  phase: "live",
+  round: 2,
+  roundClock: 40.5,
+  closing: false,
+  score: { american: 1, german: 0 },
+  wind: { x: 1.2, z: -0.4 },
+  soldiers: [{
+    id: "player", netId: "host", x: 1.5, y: 0, z: -2, yaw: 0.4, pitch: -0.1,
+    stance: "crouch", scoped: true, alive: true, ammo: 4, bolt: 0.2, reload: 0, downT: 0, bot: false,
+  }],
+  impacts: [{ x: 3, y: 1, z: 0, life: 0.4 }],
+};
+const rawState = JSON.parse(JSON.stringify(statePacket(wireSim, 8, [{ t: "shot", seq: 2, id: "host" }])));
+const parsed = parseState(rawState);
+assert(parsed && parsed.seq === 8 && parsed.phase === "live" && parsed.scoreA === 1, "state parse");
+assert(parsed.men[0].id === "host" && parsed.men[0].stance === "crouch" && parsed.men[0].scoped === true, "state man");
+near(parsed.men[0].x, 1.5, 0.001, "state x");
+assert(unseenNotes(0, parsed.notes).length === 1 && unseenNotes(2, parsed.notes).length === 0, "note seq");
+const mid = blendPoses(
+  { id: "host", x: 0, y: 0, z: 0, yaw: 0, pitch: 0, stance: "stand", scoped: false, alive: true, ammo: 5, bolt: 0, load: 0, down: 0, bot: false },
+  { id: "host", x: 2, y: 0, z: 0, yaw: Math.PI, pitch: 0, stance: "crouch", scoped: true, alive: true, ammo: 4, bolt: 0, load: 0, down: 0, bot: false },
+  0.5,
+);
+near(mid.x, 1, 0.001, "blend x");
+near(mid.yaw, Math.PI / 2, 0.001, "blend yaw");
+assert(mid.stance === "crouch" && mid.scoped === true, "blend stance");
+const farPose = blendPoses(
+  { id: "host", x: 0, y: 0, z: 0, yaw: 0, pitch: 0, stance: "stand", scoped: false, alive: true, ammo: 5, down: 0 },
+  { id: "host", x: 20, y: 1, z: 0, yaw: 0, pitch: 0, stance: "prone", scoped: false, alive: true, ammo: 5, down: 0 },
+  0.25,
+);
+assert(farPose.x === 20 && farPose.stance === "prone", "far snap");
+const sampled = sampleStream([
+  { time: 0, phase: "live", men: [{ id: "a", x: 0, y: 0, z: 0, yaw: 0, pitch: 0, stance: "stand", scoped: false, alive: true, ammo: 5, bolt: 0, load: 0, down: 0, bot: false }] },
+  { time: 1, phase: "live", men: [{ id: "a", x: 4, y: 0, z: 0, yaw: 0, pitch: 0, stance: "stand", scoped: false, alive: true, ammo: 5, bolt: 0, load: 0, down: 0, bot: false }] },
+], 0.25);
+near(sampled.men[0].x, 1, 0.001, "sample stream");
+
+const localBody = { x: 0, y: 0, z: 0, alive: true, ammo: 5, bolt: 0, reload: 0, downT: 0, scoped: false };
+assert(blendLocal(localBody, { x: 0.2, y: 0, z: 0, alive: true, ammo: 4, bolt: 0.4, load: 0, down: 0 }, 1.25) === "keep", "local keep");
+assert(localBody.ammo === 4 && localBody.x === 0 && localBody.bolt === 0.4, "local ammo from host");
+assert(blendLocal(localBody, { x: 5, y: 1, z: 0, alive: true, ammo: 4, bolt: 0, load: 0, down: 0 }, 1.25) === "snap", "local snap");
+assert(localBody.x === 5 && localBody.y === 1, "snapped pose");
+
+const ghost = { soldiers: [{ id: "foe", alive: true, scoped: true, flash: 0 }], score: { american: 0, german: 0 }, phase: "live", closing: false };
+applyNetEvent(ghost, { t: "down", id: "foe" });
+assert(ghost.soldiers[0].alive === false && ghost.soldiers[0].scoped === false, "down event");
+applyNetEvent(ghost, { t: "round", winner: "american", score: { american: 1, german: 0 } });
+assert(ghost.score.american === 1, "round score");
+
+const bus = createLoopback();
+const heard = [];
+const alpha = bus.add((event, payload) => heard.push([event, payload]));
+const beta = bus.add(() => {});
+beta.send("order", { id: "beta", seq: 1 });
+alpha.send("state", { seq: 1 });
+assert(heard.length === 1 && heard[0][0] === "order" && heard[0][1].id === "beta", "loopback skips self");
+
+const sharedA = createSharedMatch({ mode: "duel", seed: 7, slots: lineup.slots, localId: "host" });
+const sharedB = createSharedMatch({ mode: "duel", seed: 7, slots: lineup.slots, localId: "east" });
+assert(sharedA.player.id === "player" && sharedA.player.netId === "host" && sharedA.online === true, "local id");
+assert(sharedB.player.netId === "east" && sharedB.soldiers.length === 2, "other local");
+for (const slot of lineup.slots) {
+  const left = sharedA.soldiers.find((s) => s.netId === slot.id);
+  const right = sharedB.soldiers.find((s) => s.netId === slot.id);
+  near(left.x, right.x, 0.001, `spawn x ${slot.id}`);
+  near(left.z, right.z, 0.001, `spawn z ${slot.id}`);
+  assert(left.plate.side === slot.side, "spawn side");
+}
+near(sharedA.wind.x, sharedB.wind.x, 0.001, "shared wind");
+assert(adoptRifle(sharedA, "east") === true && sharedA.soldiers.find((s) => s.netId === "east").bot === true, "adopt rifle");
+assert(adoptRifle(sharedA, "east") === false, "adopt once");
 
 console.log("logic tests passed");
 console.log("tower", tower.x.toFixed(2), tower.y.toFixed(2), "loft", loft.x.toFixed(2), loft.y.toFixed(2), "lanes", lanes);

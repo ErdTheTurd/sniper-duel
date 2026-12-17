@@ -14,7 +14,9 @@ python3 -m http.server 8080
 
 Open `http://localhost:8080`. The page is static files. Modules will not load from a `file://` address.
 
-Orders are the same shape for you and for the rifles across the river. A later online match would broadcast those orders on a Supabase Realtime channel named `sniper-duel:<room>`. That connection is not in this build.
+Solo still works: Duel 1v1 and Team 3v3 against rifles. Online is the same field with other players.
+
+From the main menu, choose **Online**. Create a room and send the code, or join with a code. A link like `?room=ABCD` fills the code and joins. The host picks Duel 1v1 or Team 3v3 and a bank, Americans or Germans. Presence shows who is in the room. The host starts the match. Open posts are filled with rifles, so a host can start alone. Orders, shots, and the score move on a Supabase Realtime channel named `sniper-duel:<room>`. The publishable key in the client is the only key in this repo.
 
 The logic of the rifles, the river, and the other bank can be checked without a browser:
 

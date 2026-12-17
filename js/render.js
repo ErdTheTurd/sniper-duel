@@ -194,6 +194,12 @@ function buildSoldier(plate, mats) {
   const barrel = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.03, 0.03, 0.62)), mats.metal);
   barrel.position.set(0.18, 1.06, -0.32);
   rig.add(stock, barrel);
+  if (plate.wrap > 0) {
+    const ragMat = plate.wrap === 1 ? mats.blood : plate.wrap === 2 ? mats.metal : mats.plaster;
+    const rag = new THREE.Mesh(flatGeo(new THREE.BoxGeometry(0.05, 0.045, 0.1)), ragMat);
+    rag.position.set(0.18, 1.05, -0.05);
+    rig.add(rag);
+  }
   return rig;
 }
 
@@ -323,11 +329,18 @@ export function createRenderer(canvas) {
     camera.updateProjectionMatrix();
   }
 
+  function dropRig(rig) {
+    scene.remove(rig);
+    rig.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+    });
+  }
+
   function ensureFigure(s) {
-    const key = `${s.plate.side}:${s.plate.helmet}:${s.plate.scarf}:${s.plate.hair}:${s.plate.cloth}`;
+    const key = `${s.plate.side}:${s.plate.helmet}:${s.plate.scarf}:${s.plate.hair}:${s.plate.cloth}:${s.plate.wrap}`;
     let entry = figures.get(s.id);
     if (!entry || entry.key !== key) {
-      if (entry) scene.remove(entry.rig);
+      if (entry) dropRig(entry.rig);
       const rig = buildSoldier(s.plate, mats);
       scene.add(rig);
       entry = { key, rig };
@@ -367,7 +380,7 @@ export function createRenderer(canvas) {
     for (const s of sim.soldiers) {
       alive.add(s.id);
       const rig = ensureFigure(s);
-      rig.visible = s.id !== "player";
+      rig.visible = s !== player;
       if (!rig.visible) continue;
       const drop = s.stance === "crouch" ? 0.28 : 0;
       rig.position.set(s.x, s.y - drop, s.z);
@@ -376,7 +389,7 @@ export function createRenderer(canvas) {
     }
     for (const id of [...figures.keys()]) {
       if (!alive.has(id)) {
-        scene.remove(figures.get(id).rig);
+        dropRig(figures.get(id).rig);
         figures.delete(id);
       }
     }

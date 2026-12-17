@@ -24,6 +24,10 @@ export function createUI(stage, hud, scope, hooks) {
   let bannerText = "";
   let downUntil = 0;
   let cardKind = "";
+  let wireError = "";
+  let prefillCode = "";
+  let lobbyModel = null;
+  let intent = null;
   const lines = [];
 
   function setScreen(name) {
@@ -43,12 +47,15 @@ export function createUI(stage, hud, scope, hooks) {
     if (screen === "menu") stage.replaceChildren(menuNode());
     else if (screen === "create") stage.replaceChildren(creatorNode());
     else if (screen === "controls") stage.replaceChildren(controlsNode());
+    else if (screen === "online") stage.replaceChildren(onlineNode());
+    else if (screen === "lobby") stage.replaceChildren(lobbyNode());
     else stage.replaceChildren();
   }
 
   const MENU = [
     { id: "duel", label: "Duel 1v1" },
     { id: "team", label: "Team 3v3" },
+    { id: "online", label: "Online" },
     { id: "create", label: "Soldier" },
     { id: "controls", label: "Controls" },
   ];
@@ -63,6 +70,16 @@ export function createUI(stage, hud, scope, hooks) {
     }
     if (id === "controls") {
       setScreen("controls");
+      return;
+    }
+    if (id === "online") {
+      if (!hooks.loadPlate()) {
+        intent = "online";
+        draft = defaultPlate();
+        setScreen("create");
+        return;
+      }
+      setScreen("online");
       return;
     }
     if (!hooks.loadPlate()) {
@@ -117,6 +134,134 @@ export function createUI(stage, hud, scope, hooks) {
       event.preventDefault();
     }
   });
+
+  function onlineNode() {
+    const node = el(`<section class="sheet online">
+      <p class="kicker">Field wire</p>
+      <h2>Online</h2>
+      <p class="note">A short code. The same river. Empty posts can be rifles.</p>
+      <div class="online-grid">
+        <div>
+          <h3>Open a room</h3>
+          <p>You host. Pick a bank, send the code, start when you like.</p>
+          <div class="orders">
+            <button type="button" data-act="create"><b>I</b><span>Create room</span></button>
+          </div>
+        </div>
+        <div>
+          <h3>Join a room</h3>
+          <label class="field"><span>Room code</span>
+            <input id="room-code" maxlength="6" value="${escapeAttr(prefillCode)}" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="orders">
+            <button type="button" data-act="join"><b>II</b><span>Join room</span></button>
+          </div>
+        </div>
+      </div>
+      <p class="note" id="wire-error">${escapeAttr(wireError)}</p>
+      <div class="orders foot">
+        <button type="button" data-act="back"><b>C</b><span>Back</span></button>
+      </div>
+    </section>`);
+    const input = node.querySelector("#room-code");
+    input.addEventListener("input", () => {
+      const clean = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+      if (clean !== input.value) input.value = clean;
+      prefillCode = clean;
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.code === "Enter") {
+        event.preventDefault();
+        hooks.joinRoom(input.value);
+      }
+    });
+    node.querySelector('[data-act="create"]').addEventListener("click", () => hooks.createRoom());
+    node.querySelector('[data-act="join"]').addEventListener("click", () => hooks.joinRoom(input.value));
+    node.querySelector('[data-act="back"]').addEventListener("click", () => setScreen("menu"));
+    return node;
+  }
+
+  function rosterSide(side, title) {
+    const model = lobbyModel;
+    if (!model) return "";
+    const cap = model.facts?.cap || 1;
+    const people = (model.members || []).filter((m) => m.side === side && (model.facts?.seated || []).includes(m.id));
+    const rows = people.map((m) => {
+      const plate = normalizePlate({ ...m, side });
+      const tags = [];
+      if (m.id === model.hostPeer) tags.push("Host");
+      else tags.push("Ready");
+      if (m.field) tags.push("On the field");
+      if (m.id && m.id === model.selfId) tags.push("You");
+      const safeId = String(m.id || "x").replace(/[^a-zA-Z0-9]/g, "").slice(0, 16) || "x";
+      return `<div class="roster-row">${portraitSvg(plate, `room-${side}-${safeId}`)}<span><b>${escapeAttr(m.name || "Anonymous")}</b><small>${tags.join(" · ")}</small></span></div>`;
+    }).join("");
+    const open = Math.max(0, cap - people.length);
+    const holes = Array.from({ length: open }, () => `<div class="roster-row empty"><span><b>Open post</b><small>A rifle, if you start short</small></span></div>`).join("");
+    return `<div class="bank"><h3>${title}</h3>${rows}${holes}</div>`;
+  }
+
+  function lobbyNode() {
+    const model = lobbyModel || {
+      code: "····",
+      link: "Calling the wire…",
+      message: "",
+      host: false,
+      mode: "duel",
+      side: "american",
+      facts: { cap: 1, west: 0, east: 0, holes: 2, selfSeated: true, waiting: [], seated: [], startable: false },
+      members: [],
+      hostPeer: "",
+    };
+    const mode = model.mode === "team" ? "team" : "duel";
+    const waiting = (model.members || []).filter((m) => (model.facts?.waiting || []).includes(m.id));
+    const waitLine = waiting.length
+      ? `<p class="note">Sitting out: ${waiting.map((m) => escapeAttr(m.name || "Anonymous")).join(", ")}. That bank is full.</p>`
+      : "";
+    const start = model.host
+      ? `<button type="button" data-act="start"><b>III</b><span>Take the field</span></button>`
+      : `<p class="note">The host starts the match.</p>`;
+    const node = el(`<section class="sheet lobby">
+      <p class="kicker">Field wire</p>
+      <h2 id="room-title" data-room="${escapeAttr(model.code || "")}">${escapeAttr(model.code || "")}</h2>
+      <p class="wire" id="wire-status">${escapeAttr(model.link || "")}</p>
+      <p class="note" id="lobby-note">${escapeAttr(model.message || "")}</p>
+      <div class="orders">
+        <button type="button" data-act="copy-code"><b>I</b><span>Copy code</span></button>
+        <button type="button" data-act="copy-link"><b>II</b><span>Copy link</span></button>
+      </div>
+      <div class="mode-row">
+        <button type="button" class="opt${mode === "duel" ? " on" : ""}" data-mode="duel">Duel 1v1</button>
+        <button type="button" class="opt${mode === "team" ? " on" : ""}" data-mode="team">Team 3v3</button>
+      </div>
+      <div class="orders side-row">
+        <button type="button" class="${model.side === "american" ? "on" : ""}" data-side="american"><b>W</b><span>Americans<small>west bank</small></span></button>
+        <button type="button" class="${model.side === "german" ? "on" : ""}" data-side="german"><b>E</b><span>Germans<small>east bank</small></span></button>
+      </div>
+      <p class="note">Neither side is the villain. Humans keep the face they cut. Open posts are rifles.</p>
+      <div class="bank-grid" id="roster">
+        ${rosterSide("american", "West bank")}
+        ${rosterSide("german", "East bank")}
+      </div>
+      ${waitLine}
+      <div class="orders foot">
+        ${start}
+        <button type="button" data-act="leave"><b>IV</b><span>Leave the room</span></button>
+      </div>
+    </section>`);
+    node.querySelector('[data-act="copy-code"]').addEventListener("click", () => hooks.copyCode());
+    node.querySelector('[data-act="copy-link"]').addEventListener("click", () => hooks.copyLink());
+    node.querySelectorAll("[data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => hooks.setMode(btn.dataset.mode));
+    });
+    node.querySelectorAll("[data-side]").forEach((btn) => {
+      btn.addEventListener("click", () => hooks.setSide(btn.dataset.side));
+    });
+    const startBtn = node.querySelector('[data-act="start"]');
+    if (startBtn) startBtn.addEventListener("click", () => hooks.startOnline());
+    node.querySelector('[data-act="leave"]').addEventListener("click", () => hooks.leaveRoom());
+    return node;
+  }
 
   function optionRow(title, key, labels) {
     const buttons = labels.map((label, i) =>
@@ -192,9 +337,16 @@ export function createUI(stage, hud, scope, hooks) {
     });
     node.querySelector('[data-act="keep"]').addEventListener("click", () => {
       hooks.savePlate(normalizePlate(draft));
+      const next = intent;
+      intent = null;
+      if (next === "room" && prefillCode) hooks.joinRoom(prefillCode);
+      else if (next === "online") setScreen("online");
+      else setScreen("menu");
+    });
+    node.querySelector('[data-act="back"]').addEventListener("click", () => {
+      intent = null;
       setScreen("menu");
     });
-    node.querySelector('[data-act="back"]').addEventListener("click", () => setScreen("menu"));
     return node;
   }
 
@@ -264,7 +416,7 @@ export function createUI(stage, hud, scope, hooks) {
   }
 
   function escapeAttr(value) {
-    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   function buildScope() {
@@ -339,6 +491,11 @@ export function createUI(stage, hud, scope, hooks) {
     } else scope.hidden = true;
 
     const score = sim.score;
+    const roomTag = hud.querySelector(".roomtag");
+    if (roomTag) {
+      roomTag.hidden = !sim.roomCode;
+      if (sim.roomCode) roomTag.textContent = `Room ${sim.roomCode}`;
+    }
     hud.querySelector(".scoreline").innerHTML =
       `<span>West ${tally(score.american)}</span><span>East ${tally(score.german)}</span>`;
     const clock = hud.querySelector(".clock");
@@ -409,12 +566,12 @@ export function createUI(stage, hud, scope, hooks) {
     const fresh = lines.filter((line) => line.t > performance.now());
     lines.length = 0;
     lines.push(...fresh);
-    log.innerHTML = lines.map((line) => `<div>${line.text}</div>`).join("");
+    log.innerHTML = lines.map((line) => `<div>${escapeAttr(line.text)}</div>`).join("");
 
     const bannerEl = hud.querySelector(".banner");
     if (performance.now() < bannerUntil) {
       bannerEl.hidden = false;
-      bannerEl.innerHTML = `<strong>${bannerText}</strong>`;
+      bannerEl.innerHTML = `<strong>${escapeAttr(bannerText)}</strong>`;
     } else bannerEl.hidden = true;
 
     const stamp = hud.querySelector(".downstamp");
@@ -434,10 +591,11 @@ export function createUI(stage, hud, scope, hooks) {
   }
 
   function pauseCard() {
+    const note = hooks.fieldNote?.() || "The banks wait. Nothing on the river moves while this sheet is up.";
     const node = el(`<div class="return-sheet">
       <p class="kicker">Field note</p>
       <h2>Rifle down</h2>
-      <p>The banks wait. Nothing on the river moves while this sheet is up.</p>
+      <p>${note}</p>
       <div class="orders">
         <button data-act="resume"><b>I</b><span>Take it up</span></button>
         <button data-act="menu"><b>II</b><span>Leave the field</span></button>
@@ -452,8 +610,13 @@ export function createUI(stage, hud, scope, hooks) {
     const lead = sim.score.american === sim.score.german
       ? "The banks are even"
       : sim.score.american > sim.score.german ? "The west bank holds" : "The east bank holds";
-    const col = (side) => sim.soldiers.filter((s) => s.side === side).map((s) =>
-      `<div class="person${s.alive ? "" : " down"}">${portraitSvg(s.plate, `end-${s.id}`)}<span>${displayName(s.plate)}${s.alive ? "" : ", down"}</span></div>`).join("");
+    const col = (side) => sim.soldiers.filter((s) => s.side === side).map((s) => {
+      const rifle = sim.online && s.bot ? " · rifle" : "";
+      return `<div class="person${s.alive ? "" : " down"}">${portraitSvg(s.plate, `end-${s.id}`)}<span>${displayName(s.plate)}${rifle}${s.alive ? "" : ", down"}</span></div>`;
+    }).join("");
+    const hostMatch = !sim.online || hooks.hosting?.();
+    const again = hostMatch ? `<button data-act="again"><b>I</b><span>Another match</span></button>` : "";
+    const leaveLabel = sim.online ? "Back to the room" : "Back to the plate";
     const node = el(`<div class="return-sheet">
       <p class="kicker">Field return, Viremont</p>
       <h2>${lead}</h2>
@@ -463,11 +626,11 @@ export function createUI(stage, hud, scope, hooks) {
         <div><h3>East bank</h3>${col("german")}</div>
       </div>
       <div class="orders">
-        <button data-act="again"><b>I</b><span>Another match</span></button>
-        <button data-act="menu"><b>II</b><span>Back to the plate</span></button>
+        ${again}
+        <button data-act="menu"><b>II</b><span>${leaveLabel}</span></button>
       </div>
     </div>`);
-    node.querySelector('[data-act="again"]').addEventListener("click", () => hooks.again());
+    if (hostMatch) node.querySelector('[data-act="again"]').addEventListener("click", () => hooks.again());
     node.querySelector('[data-act="menu"]').addEventListener("click", () => hooks.leave());
     return node;
   }
@@ -475,6 +638,7 @@ export function createUI(stage, hud, scope, hooks) {
   const hudBits = document.createElement("div");
   hudBits.innerHTML = `    <div class="scoreline"></div>
     <div class="clock"></div>
+    <div class="roomtag" hidden></div>
     <div class="compass"></div>
     <div class="crosshair"></div>
     <div class="lookname"></div>
@@ -508,5 +672,30 @@ export function createUI(stage, hud, scope, hooks) {
     quiet() { bannerUntil = 0; },
     sync,
     rebuildScope() { scope.dataset.built = ""; },
+    updateLobby(model) {
+      lobbyModel = model;
+      if (model?.code) prefillCode = model.code;
+      if (screen === "lobby") stage.replaceChildren(lobbyNode());
+    },
+    setWireError(text) {
+      wireError = text || "";
+      const node = stage.querySelector("#wire-error");
+      if (node) node.textContent = wireError;
+    },
+    queueRoom(code) {
+      prefillCode = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+      wireError = "";
+      if (prefillCode.length < 4) {
+        setScreen("online");
+        return;
+      }
+      if (!hooks.loadPlate()) {
+        intent = "room";
+        draft = defaultPlate();
+        setScreen("create");
+        return;
+      }
+      hooks.joinRoom(prefillCode);
+    },
   };
 }
