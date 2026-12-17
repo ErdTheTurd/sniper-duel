@@ -302,7 +302,14 @@ function tick(dt, force) {
     const playing = !paused && sim.phase !== "matchend" && (locked || force);
     if (playing) applyOrder();
     else idleMotion();
+    const roundBefore = sim.round;
     online.step(dt);
+    if (sim && sim.round !== roundBefore) {
+      aimYaw = sim.player.yaw;
+      aimPitch = sim.player.pitch;
+      stance = sim.player.stance;
+      roundSeen = sim.round;
+    }
     if (sim.phase === "matchend" && settle > 0) settle -= 1;
     audio.wind(Math.hypot(sim.wind.x, sim.wind.z));
     if (sim.phase === "live" && announced !== sim.round) {

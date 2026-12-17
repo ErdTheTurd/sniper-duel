@@ -83,6 +83,11 @@ export function orderPacket(soldier, seq = 0, edges = null) {
     packet.shot = edges.shot | 0;
     packet.hop = edges.hop | 0;
     packet.load = edges.load | 0;
+    if (edges.match) packet.match = edges.match >>> 0;
+    if (edges.shotYaw != null) {
+      packet.shotYaw = q3(edges.shotYaw);
+      packet.shotPitch = q3(edges.shotPitch || 0);
+    }
   }
   return packet;
 }
@@ -108,19 +113,26 @@ export function readOrder(packet) {
 export function acceptOrder(prev, packet) {
   if (!packet || packet.kind !== "order") return null;
   const seq = packet.seq | 0;
-  if (prev && seq <= prev.seq) return null;
+  const match = packet.match >>> 0;
+  const freshMatch = !!(prev && match && match !== (prev.match >>> 0));
+  if (prev && !freshMatch && seq <= prev.seq) return null;
   const order = readOrder(packet);
   const shot = packet.shot | 0;
   const hop = packet.hop | 0;
   const load = packet.load | 0;
-  const before = prev || { shot: 0, hop: 0, load: 0 };
+  const before = freshMatch ? { shot: 0, hop: 0, load: 0 } : (prev || { shot: 0, hop: 0, load: 0 });
+  const shotYaw = packet.shotYaw == null ? order.yaw : Number(packet.shotYaw) || 0;
+  const shotPitch = packet.shotPitch == null ? order.pitch : clamp(Number(packet.shotPitch) || 0, -1.15, 1.12);
   return {
     ...order,
     id: String(packet.id || ""),
     seq,
+    match,
     shot,
     hop,
     load,
+    shotYaw,
+    shotPitch,
     fire: shot > (before.shot | 0),
     jump: hop > (before.hop | 0),
     reload: load > (before.load | 0),
@@ -264,7 +276,7 @@ export function fillLineup(members, mode, seed) {
   return { slots, waiting, cap };
 }
 
-export function statePacket(sim, seq, notes = []) {
+export function statePacket(sim, seq, notes = [], boot = null) {
   return {
     kind: "state",
     seq: seq | 0,
@@ -300,12 +312,18 @@ export function statePacket(sim, seq, notes = []) {
       life: q2(m.life),
     })),
     notes: (notes || []).slice(-8),
+    boot: boot && boot.kind === "start" ? boot : null,
   };
 }
 
 export function parseState(packet) {
   if (!packet || packet.kind !== "state" || !Array.isArray(packet.men)) return null;
+  const rawMen = packet.men.slice(0, 8);
+  if (rawMen.some((s) => !s || typeof s !== "object")) return null;
+  const rawMarks = Array.isArray(packet.marks) ? packet.marks.slice(-6) : [];
+  if (rawMarks.some((m) => !m || typeof m !== "object")) return null;
   const phase = PHASES.includes(packet.phase) ? packet.phase : "live";
+  const boot = packet.boot && packet.boot.kind === "start" && Array.isArray(packet.boot.slots) ? packet.boot : null;
   return {
     kind: "state",
     seq: packet.seq | 0,
@@ -318,7 +336,7 @@ export function parseState(packet) {
     scoreG: packet.scoreG | 0,
     windX: Number(packet.windX) || 0,
     windZ: Number(packet.windZ) || 0,
-    men: packet.men.slice(0, 8).map((s) => ({
+    men: rawMen.map((s) => ({
       id: String(s.id || ""),
       x: Number(s.x) || 0,
       y: Number(s.y) || 0,
@@ -334,13 +352,14 @@ export function parseState(packet) {
       down: clamp(Number(s.down) || 0, 0, 1),
       bot: !!s.bot,
     })),
-    marks: Array.isArray(packet.marks) ? packet.marks.slice(-6).map((m) => ({
+    marks: rawMarks.map((m) => ({
       x: Number(m.x) || 0,
       y: Number(m.y) || 0,
       z: Number(m.z) || 0,
       life: Math.max(0, Number(m.life) || 0),
-    })) : [],
-    notes: Array.isArray(packet.notes) ? packet.notes.slice(-8) : [],
+    })),
+    notes: Array.isArray(packet.notes) ? packet.notes.filter((n) => n && typeof n === "object").slice(-8) : [],
+    boot,
   };
 }
 

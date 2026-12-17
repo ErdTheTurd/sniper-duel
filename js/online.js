@@ -98,6 +98,10 @@ export function createOnline(deps) {
   let lastState = 0;
   let lastNoteSeq = 0;
   let edges = { shot: 0, hop: 0, load: 0 };
+  let shotAim = null;
+  let matchId = 0;
+  let liveStart = null;
+  let roomEpoch = 0;
   const inbox = new Map();
   let snaps = [];
   let notes = [];
@@ -168,18 +172,25 @@ export function createOnline(deps) {
     const o = soldier.order;
     o.mx = order.mx;
     o.mz = order.mz;
-    o.yaw = order.yaw;
-    o.pitch = order.pitch;
     o.stance = order.stance;
     o.scope = order.scope;
     o.breath = order.breath;
-    if (order.fire) o.fire = true;
+    if (order.fire) {
+      o.fire = true;
+      o.yaw = order.shotYaw;
+      o.pitch = order.shotPitch;
+    } else {
+      o.yaw = order.yaw;
+      o.pitch = order.pitch;
+    }
     if (order.jump) o.jump = true;
     if (order.reload) o.reload = true;
   }
 
   function onOrder(payload) {
     if (!payload || payload.id === peerId) return;
+    if (!members.some((m) => m.id === payload.id)) return;
+    if (matchId && (payload.match >>> 0) !== matchId) return;
     const prev = inbox.get(payload.id) || null;
     const next = acceptOrder(prev, payload);
     if (!next) return;
@@ -216,7 +227,12 @@ export function createOnline(deps) {
     if (!sim || !ev) return;
     if (ev.seq && ev.seq <= lastNoteSeq) return;
     if (ev.seq) lastNoteSeq = ev.seq;
-    const copy = { ...ev, id: ev.id === peerId ? "player" : ev.id };
+    const copy = {
+      ...ev,
+      id: ev.id === peerId ? "player" : ev.id,
+      name: String(ev.name || "").replace(/[^\p{L}\p{N} '.-]/gu, "").slice(0, 18),
+      byName: String(ev.byName || "").replace(/[^\p{L}\p{N} '.-]/gu, "").slice(0, 18),
+    };
     if (copy.t === "shot" && copy.id === "player") {
       sim.player.flash = Math.max(sim.player.flash || 0, 0.06);
       return;
@@ -227,19 +243,24 @@ export function createOnline(deps) {
 
   function onState(payload) {
     const parsed = parseState(payload);
-    if (!parsed || parsed.seq <= stateSeq) return;
+    if (!parsed) return;
+    if (parsed.boot) beginFrom(parsed.boot);
+    if (!inMatch || amHost()) return;
+    if (parsed.seq <= stateSeq) return;
     stateSeq = parsed.seq;
     parsed.at = performance.now();
     snaps.push(parsed);
-    if (snaps.length > 24) snaps.shift();
+    snaps = snaps.filter((snap) => snap.round === parsed.round).slice(-24);
     const sim = deps.sim();
-    if (!sim || amHost()) return;
+    if (!sim) return;
     for (const note of unseenNotes(lastNoteSeq, parsed.notes)) applyIncoming(note);
     sim.impacts = mergeMarks(sim.impacts, parsed.marks);
   }
 
   function beginFrom(packet) {
     if (!packet || !Array.isArray(packet.slots)) return;
+    const seed = packet.seed >>> 0;
+    if (inMatch && deps.sim() && deps.sim().seed === seed) return;
     if (!packet.slots.some((s) => s.id === peerId && !s.bot)) {
       lobbyNote = "A match is already on the field. You will catch the next one.";
       if (!inMatch) publishLobby();
@@ -250,7 +271,9 @@ export function createOnline(deps) {
     snaps = [];
     stateSeq = 0;
     inbox.clear();
-    edges = { shot: 0, hop: 0, load: 0 };
+    matchId = seed;
+    shotAim = null;
+    edges = { shot: 0, hop: 0, load: 0, match: matchId };
     orderSeq = 0;
     const sim = createSharedMatch({
       mode: packet.mode,
@@ -293,15 +316,9 @@ export function createOnline(deps) {
       beginFrom(payload);
       return;
     }
-    if (payload.kind === "hostout") {
-      endToLobby("The host left the field.");
-      return;
-    }
-    if (payload.kind === "out") {
-      onOut(payload.id);
-      return;
-    }
-    if (payload.t && payload.seq) applyIncoming(payload);
+    // Leave and host-out are Presence facts. A broadcast can name any id.
+    if (payload.kind === "hostout" || payload.kind === "out") return;
+    if (payload.t && payload.seq === lastNoteSeq + 1) applyIncoming(payload);
   }
 
   function onPresence(list) {
@@ -323,7 +340,16 @@ export function createOnline(deps) {
     if (inMatch && amHost()) {
       for (const old of prev) {
         if (old.id === peerId) continue;
-        if (!members.some((m) => m.id === old.id)) onOut(old.id);
+        const now = members.find((m) => m.id === old.id);
+        if (!now || (old.field && !now.field)) onOut(old.id);
+      }
+    }
+    if (inMatch && !amHost() && prevHost) {
+      const was = prev.find((m) => m.id === prevHost);
+      const now = members.find((m) => m.id === prevHost);
+      if (was && was.field && now && !now.field) {
+        endToLobby("The host left the field.");
+        return;
       }
     }
     if (members.some((m) => m.id !== peerId)) seenOther = true;
@@ -360,8 +386,10 @@ export function createOnline(deps) {
       return Promise.resolve(false);
     }
     leaving = false;
+    const epoch = ++roomEpoch;
     return (async () => {
       await closeChannel();
+      if (epoch !== roomEpoch) return false;
       const lib = ensureClient();
       if (!lib) {
         linkStatus = "The wire is quiet";
@@ -391,32 +419,44 @@ export function createOnline(deps) {
         },
       });
       channel = next;
-      next.on("broadcast", { event: "order" }, ({ payload }) => onOrder(payload));
-      next.on("broadcast", { event: "state" }, ({ payload }) => onState(payload));
-      next.on("broadcast", { event: "game" }, ({ payload }) => onGame(payload));
+      const listenEpoch = roomEpoch;
+      const current = () => channel === next && listenEpoch === roomEpoch;
+      next.on("broadcast", { event: "order" }, ({ payload }) => { if (current()) onOrder(payload); });
+      next.on("broadcast", { event: "state" }, ({ payload }) => { if (current()) onState(payload); });
+      next.on("broadcast", { event: "game" }, ({ payload }) => { if (current()) onGame(payload); });
       next.on("presence", { event: "sync" }, () => {
-        if (channel !== next) return;
+        if (!current()) return;
         onPresence(membersFromPresence(next.presenceState()));
       });
       let settled = false;
       const status = await new Promise((resolve) => {
         const timer = setTimeout(() => resolve("TIMED_OUT"), 8000);
         next.subscribe((value) => {
-          if (settled && (value === "CLOSED" || value === "CHANNEL_ERROR")) {
-            if (!leaving && channel === next) {
-              linkStatus = "The wire is quiet";
-              if (inMatch) endToLobby("The wire dropped.");
-              else publishLobby("The wire dropped.");
+          if (!current()) return;
+          if (value === "SUBSCRIBED") {
+            joined = true;
+            linkStatus = "On the wire";
+            if (!settled) {
+              clearTimeout(timer);
+              settled = true;
+              resolve("ok");
+              return;
             }
+            trackPresence();
+            if (!inMatch) publishLobby();
             return;
           }
-          if (value === "SUBSCRIBED") {
-            clearTimeout(timer);
-            settled = true;
-            resolve("ok");
-          } else if (value === "CHANNEL_ERROR" || value === "TIMED_OUT") {
-            clearTimeout(timer);
-            resolve(value);
+          if (value === "CHANNEL_ERROR" || value === "TIMED_OUT" || value === "CLOSED") {
+            if (!settled) {
+              clearTimeout(timer);
+              resolve(value);
+              return;
+            }
+            if (!leaving) {
+              joined = false;
+              linkStatus = "The wire is quiet";
+              publishLobby("The wire dropped.");
+            }
           }
         });
       });
@@ -441,9 +481,10 @@ export function createOnline(deps) {
   function present(sim) {
     if (!snaps.length) return;
     const latest = snaps[snaps.length - 1];
+    const sameRound = snaps.filter((snap) => snap.round === latest.round);
     const roundFlip = latest.round !== sim.round && (latest.phase === "live" || latest.phase === "deploy");
     const hostNow = latest.time + Math.max(0, (performance.now() - (latest.at || performance.now())) / 1000);
-    const pose = roundFlip ? latest : sampleStream(snaps, hostNow - 0.1);
+    const pose = roundFlip ? latest : sampleStream(sameRound, hostNow - 0.1);
     if (!pose) return;
     const prevRound = sim.round;
     applyMatchFields(sim, pose);
@@ -491,6 +532,14 @@ export function createOnline(deps) {
     if (now - lastSend < 80 && !force) return;
     lastSend = now;
     orderSeq += 1;
+    edges.match = matchId;
+    if (shotAim && shotAim.n === edges.shot) {
+      edges.shotYaw = shotAim.yaw;
+      edges.shotPitch = shotAim.pitch;
+    } else {
+      edges.shotYaw = sim.player.order.yaw;
+      edges.shotPitch = sim.player.order.pitch;
+    }
     const packet = orderPacket(sim.player, orderSeq, edges);
     send("order", packet);
   }
@@ -519,7 +568,7 @@ export function createOnline(deps) {
       if (now - lastState > 100) {
         lastState = now;
         stateSeq += 1;
-        send("state", statePacket(sim, stateSeq, notes));
+        send("state", statePacket(sim, stateSeq, notes, liveStart));
       }
       return;
     }
@@ -527,7 +576,10 @@ export function createOnline(deps) {
     const fired = !!sim.player.order.fire;
     const jumped = !!sim.player.order.jump;
     const reloaded = !!sim.player.order.reload;
-    if (fired) edges.shot += 1;
+    if (fired) {
+      edges.shot += 1;
+      shotAim = { n: edges.shot, yaw: sim.player.order.yaw, pitch: sim.player.order.pitch };
+    }
     if (jumped) edges.hop += 1;
     if (reloaded) edges.load += 1;
     sendOrder(sim, now, fired || jumped || reloaded);
@@ -541,6 +593,7 @@ export function createOnline(deps) {
       sim.player.order.fire = false;
       sim.player.order.reload = false;
     }
+    sim.events.length = 0;
     sim.player.flash = Math.max(0, (sim.player.flash || 0) - dt);
     for (const mark of sim.impacts) mark.life -= dt;
     sim.impacts = sim.impacts.filter((m) => m.life > 0);
@@ -550,15 +603,18 @@ export function createOnline(deps) {
 
   function startMatch() {
     if (!joined || !amHost()) return;
+    if (!members.some((m) => m.id === peerId)) return;
     const modeNow = modeChoice === "team" ? "team" : "duel";
     const seed = (Math.random() * 0x7fffffff) >>> 0;
     const { slots } = fillLineup(members, modeNow, seed);
+    if (!slots.some((s) => s.id === peerId && !s.bot)) return;
     const packet = {
       kind: "start",
       mode: modeNow,
       seed,
       slots: slots.map((s) => ({ id: s.id, side: s.side, bot: !!s.bot, plate: s.plate })),
     };
+    liveStart = packet;
     send("game", packet);
     beginFrom(packet);
   }
@@ -613,9 +669,12 @@ export function createOnline(deps) {
       endToLobby("The room is still open.");
     },
     async leaveRoom() {
+      const epoch = ++roomEpoch;
       leaving = true;
       inMatch = false;
+      liveStart = null;
       await closeChannel();
+      if (epoch !== roomEpoch) return;
       members = [];
       roomCode = "";
       linkStatus = "The wire is quiet";

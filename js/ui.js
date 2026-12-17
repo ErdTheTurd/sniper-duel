@@ -193,7 +193,8 @@ export function createUI(stage, hud, scope, hooks) {
       else tags.push("Ready");
       if (m.field) tags.push("On the field");
       if (m.id && m.id === model.selfId) tags.push("You");
-      return `<div class="roster-row">${portraitSvg(plate, `room-${side}-${m.id}`)}<span><b>${escapeAttr(m.name || "Anonymous")}</b><small>${tags.join(" · ")}</small></span></div>`;
+      const safeId = String(m.id || "x").replace(/[^a-zA-Z0-9]/g, "").slice(0, 16) || "x";
+      return `<div class="roster-row">${portraitSvg(plate, `room-${side}-${safeId}`)}<span><b>${escapeAttr(m.name || "Anonymous")}</b><small>${tags.join(" · ")}</small></span></div>`;
     }).join("");
     const open = Math.max(0, cap - people.length);
     const holes = Array.from({ length: open }, () => `<div class="roster-row empty"><span><b>Open post</b><small>A rifle, if you start short</small></span></div>`).join("");
@@ -342,7 +343,10 @@ export function createUI(stage, hud, scope, hooks) {
       else if (next === "online") setScreen("online");
       else setScreen("menu");
     });
-    node.querySelector('[data-act="back"]').addEventListener("click", () => setScreen("menu"));
+    node.querySelector('[data-act="back"]').addEventListener("click", () => {
+      intent = null;
+      setScreen("menu");
+    });
     return node;
   }
 
@@ -412,7 +416,7 @@ export function createUI(stage, hud, scope, hooks) {
   }
 
   function escapeAttr(value) {
-    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   function buildScope() {
@@ -562,12 +566,12 @@ export function createUI(stage, hud, scope, hooks) {
     const fresh = lines.filter((line) => line.t > performance.now());
     lines.length = 0;
     lines.push(...fresh);
-    log.innerHTML = lines.map((line) => `<div>${line.text}</div>`).join("");
+    log.innerHTML = lines.map((line) => `<div>${escapeAttr(line.text)}</div>`).join("");
 
     const bannerEl = hud.querySelector(".banner");
     if (performance.now() < bannerUntil) {
       bannerEl.hidden = false;
-      bannerEl.innerHTML = `<strong>${bannerText}</strong>`;
+      bannerEl.innerHTML = `<strong>${escapeAttr(bannerText)}</strong>`;
     } else bannerEl.hidden = true;
 
     const stamp = hud.querySelector(".downstamp");

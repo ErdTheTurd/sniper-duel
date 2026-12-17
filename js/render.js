@@ -329,11 +329,18 @@ export function createRenderer(canvas) {
     camera.updateProjectionMatrix();
   }
 
+  function dropRig(rig) {
+    scene.remove(rig);
+    rig.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+    });
+  }
+
   function ensureFigure(s) {
-    const key = `${s.plate.side}:${s.plate.helmet}:${s.plate.scarf}:${s.plate.hair}:${s.plate.cloth}:${s.plate.wrap}:${s.plate.face}`;
+    const key = `${s.plate.side}:${s.plate.helmet}:${s.plate.scarf}:${s.plate.hair}:${s.plate.cloth}:${s.plate.wrap}`;
     let entry = figures.get(s.id);
     if (!entry || entry.key !== key) {
-      if (entry) scene.remove(entry.rig);
+      if (entry) dropRig(entry.rig);
       const rig = buildSoldier(s.plate, mats);
       scene.add(rig);
       entry = { key, rig };
@@ -382,7 +389,7 @@ export function createRenderer(canvas) {
     }
     for (const id of [...figures.keys()]) {
       if (!alive.has(id)) {
-        scene.remove(figures.get(id).rig);
+        dropRig(figures.get(id).rig);
         figures.delete(id);
       }
     }

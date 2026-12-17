@@ -284,6 +284,13 @@ const caught = acceptOrder(prevOrder, followed);
 assert(caught && caught.fire === true && caught.shot === 1, "dropped shot still counts");
 assert(acceptOrder(caught, dropped) === null, "stale order dropped");
 assert(acceptOrder(caught, orderPacket(soldier, 4, { shot: 1, hop: 0, load: 0 })).fire === false, "shot edge once");
+const aimed = acceptOrder(null, orderPacket(soldier, 1, { shot: 1, hop: 0, load: 0, match: 9, shotYaw: 1.25, shotPitch: -0.2 }));
+assert(aimed.fire === true && aimed.match === 9, "shot match");
+near(aimed.shotYaw, 1.25, 0.001, "shot aim yaw");
+const rematch = acceptOrder(aimed, orderPacket(soldier, 1, { shot: 0, hop: 0, load: 0, match: 10 }));
+assert(rematch && rematch.seq === 1 && rematch.fire === false && rematch.match === 10, "new match resets order seq");
+assert(parseState({ kind: "state", seq: 1, phase: "live", men: [null] }) === null, "null soldier rejected");
+assert(parseState({ kind: "state", seq: 1, phase: "live", men: [], marks: [null] }) === null, "null mark rejected");
 
 const wireSim = {
   time: 1.25,
