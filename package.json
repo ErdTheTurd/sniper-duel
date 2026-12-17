@@ -1,5 +1,8 @@
 {
   "name": "sniper-duel",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "test": "node tests/logic.test.js"
+  }
 }

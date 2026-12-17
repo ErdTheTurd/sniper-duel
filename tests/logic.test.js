@@ -1,6 +1,10 @@
 import { flightY, solveSightPitch } from "../js/ballistics.js";
 import { stanceHeight } from "../js/bodies.js";
 import { blocked, moveBody, raycast } from "../js/collide.js";
+import {
+  CONTROL_HINTS, CONTROL_SPEC, LOOK_SPIKE,
+  aimDelta, crouchToggle, keyAction, movementFromKeys, scopeHeld, steadyBreath,
+} from "../js/input.js";
 import { channelName, orderPacket } from "../js/net.js";
 import { createMatch, updateSim } from "../js/sim.js";
 import { WORLD } from "../js/world.js";
@@ -215,6 +219,43 @@ const packet = orderPacket({
   order: { mx: 1, mz: 0, jump: false, stance: "crouch", yaw: 0.2, pitch: 0, scope: true, breath: false, fire: false, reload: false },
 }, 4);
 assert(packet.kind === "order" && packet.scope === true && packet.seq === 4 && packet.id === "player", "order packet");
+
+const scheme = [...CONTROL_SPEC, ...CONTROL_HINTS].map((row) => row.join(" ")).join("\n");
+assert(/W A S D/.test(scheme) && /WASD/.test(scheme), "move keys are listed");
+assert(/Left click/.test(scheme) && /LMB/.test(scheme), "fire is listed");
+assert(/Right click/.test(scheme) && /Shift or E/.test(scheme), "scope keys are listed");
+assert(/RMB \/ Shift \/ E/.test(scheme), "hint shows the scope fallback");
+assert(/\bC\b/.test(scheme) && /Crouch/.test(scheme), "crouch is listed");
+assert(!/ctrl|prone|jump|space|breath/i.test(scheme), "obscure keys are gone");
+assert(keyAction("KeyC") === "crouch" && keyAction("KeyR") === "reload" && keyAction("Escape") === "pause", "key actions");
+assert(keyAction("ControlLeft") === "" && keyAction("Space") === "" && keyAction("KeyC") !== "prone", "ctrl, jump, and prone are not bound");
+assert(crouchToggle("crouch") === "stand" && crouchToggle("stand") === "crouch" && crouchToggle("prone") === "crouch", "c toggles crouch");
+assert(!scopeHeld(new Set(["ControlLeft", "Space", "KeyC"]), false), "old keys do not scope");
+assert(scopeHeld(new Set(["ShiftLeft"]), false) && scopeHeld(new Set(["ShiftRight"]), false), "shift scopes");
+assert(scopeHeld(new Set(["KeyE"]), false) && scopeHeld(new Set(), true), "e and the right button scope");
+assert(!scopeHeld(new Set(), false), "nothing held is not scoped");
+const ahead = movementFromKeys(new Set(["KeyW"]), 0);
+near(ahead.mx, 0, 1e-6, "w x");
+near(ahead.mz, -1, 1e-6, "w z");
+const cancel = movementFromKeys(new Set(["KeyW", "KeyS"]), 0);
+near(cancel.mx, 0, 1e-6, "cancel x");
+near(cancel.mz, 0, 1e-6, "cancel z");
+const strafe = movementFromKeys(new Set(["KeyD"]), 0);
+near(strafe.mx, 1, 1e-6, "d x");
+near(strafe.mz, 0, 1e-6, "d z");
+const hip = 0.002;
+const openLook = aimDelta(100, -40, hip, 0.5, false, false);
+const glassLook = aimDelta(100, -40, hip, 0.5, true, false);
+assert(openLook.yaw === -0.2 && openLook.pitch === 0.08, "unscoped look is direct");
+assert(Math.abs(glassLook.yaw) === Math.abs(openLook.yaw) * 0.5, "scope look is steadier");
+const tiny = aimDelta(1, -1, hip, 0.5, false, false);
+assert(tiny.yaw !== 0 && tiny.pitch !== 0, "no dead zone");
+const spiked = aimDelta(LOOK_SPIKE * 8, 0, hip, 0.5, false, false);
+const capped = aimDelta(LOOK_SPIKE, 0, hip, 0.5, false, false);
+assert(spiked.yaw === capped.yaw, "look spike is capped");
+const flipped = aimDelta(0, 10, hip, 0.5, false, true);
+assert(flipped.pitch === -aimDelta(0, 10, hip, 0.5, false, false).pitch, "invert flips pitch");
+assert(steadyBreath(true, 0) && steadyBreath(true, 0.4) && !steadyBreath(true, 2) && !steadyBreath(false, 0), "still glass steadies");
 
 console.log("logic tests passed");
 console.log("tower", tower.x.toFixed(2), tower.y.toFixed(2), "loft", loft.x.toFixed(2), loft.y.toFixed(2), "lanes", lanes);

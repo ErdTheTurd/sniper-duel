@@ -1,3 +1,4 @@
+import { CONTROL_HINTS, CONTROL_SPEC } from "./input.js";
 import { drawLogo } from "./logo.js";
 import { portraitSvg, rifleSvg } from "./portrait.js";
 import {
@@ -206,22 +207,14 @@ export function createUI(stage, hud, scope, hooks) {
       `<button type="button" class="tick${settings.scopeSense === i ? " on" : ""}" data-glass="${i}">${i + 1}</button>`).join("");
     const vol = [0, 1, 2, 3, 4].map((i) =>
       `<button type="button" class="tick${settings.volume === i ? " on" : ""}" data-vol="${i}">${i + 1}</button>`).join("");
+    const spec = CONTROL_SPEC.map(([key, act]) => `<b>${key}</b><span>${act}</span>`).join("");
     const node = el(`<section class="sheet controls">
       <p class="kicker">Field manual</p>
       <h2>Controls</h2>
       <div class="spec">
-        <b>W A S D</b><span>Move</span>
-        <b>Mouse</b><span>Look. Click the view to capture the cursor.</span>
-        <b>Right</b><span>Scope</span>
-        <b>Left</b><span>Fire. Work the bolt.</span>
-        <b>Shift</b><span>Hold breath while scoped.</span>
-        <b>Ctrl</b><span>Crouch</span>
-        <b>C</b><span>Prone</span>
-        <b>Space</b><span>Jump</span>
-        <b>R</b><span>Reload. Five rounds.</span>
-        <b>Esc</b><span>Pause</span>
-        <b>Clock</b><span>Rounds are timed, then both sides are pushed in.</span>
+        ${spec}
       </div>
+      <p class="note">Click the picture to aim. If the right button will not catch, hold Shift or E. Stand still in the glass and the rifle steadies until the breath runs out.</p>
       <p>Look, from the hip</p>
       <div class="ticks" data-kind="sense">${sense}</div>
       <p>Look, through the glass</p>
@@ -230,7 +223,7 @@ export function createUI(stage, hud, scope, hooks) {
       <div class="ticks" data-kind="vol">${vol}</div>
       <div class="orders foot">
         <button data-invert="${settings.invert ? "1" : "0"}"><b>${settings.invert ? "Inv" : "Y"}</b><span>${settings.invert ? "Inverted" : "Normal look"}</span></button>
-        <button data-act="back"><b>C</b><span>Back</span></button>
+        <button data-act="back"><b>II</b><span>Back</span></button>
       </div>
       <p class="note">Best of five. A round ends when a side is down, or when the clock closes. An even close scores nothing.</p>
     </section>`);
@@ -324,9 +317,10 @@ export function createUI(stage, hud, scope, hooks) {
     const playing = screen === "play";
     hud.hidden = !playing;
     document.body.classList.toggle("is-play", playing);
-    document.body.classList.toggle("is-scoped", playing && !!sim?.player?.scoped && state.locked);
+    const glass = !!sim?.player?.scoped && !state.needsLock && !state.paused && sim.phase !== "matchend";
+    document.body.classList.toggle("is-scoped", playing && glass);
     if (!playing || !sim) return;
-    if (sim.player.scoped && state.locked) {
+    if (glass) {
       if (!scope.dataset.built) {
         buildScope();
         scope.dataset.built = "1";
@@ -423,6 +417,8 @@ export function createUI(stage, hud, scope, hooks) {
     const lock = hud.querySelector(".lock");
     const showLock = state.needsLock && sim.phase !== "matchend";
     lock.hidden = !showLock;
+    const label = lock.querySelector("span");
+    if (label) label.textContent = state.lockLabel || "Click to aim";
 
     const kind = state.paused && sim.phase !== "matchend" ? "pause" : sim.phase === "matchend" ? "match" : "";
     if (kind !== cardKind) {
@@ -437,7 +433,7 @@ export function createUI(stage, hud, scope, hooks) {
     const node = el(`<div class="return-sheet">
       <p class="kicker">Field note</p>
       <h2>Rifle down</h2>
-      <p>The banks wait. Nothing on the river moves while this sheet is up.</p>
+      <p>The banks wait. Nothing on the river moves while this sheet is up. Click the picture to take it up.</p>
       <div class="orders">
         <button data-act="resume"><b>I</b><span>Take it up</span></button>
         <button data-act="menu"><b>II</b><span>Leave the field</span></button>
@@ -472,6 +468,7 @@ export function createUI(stage, hud, scope, hooks) {
     return node;
   }
 
+  const hintRow = CONTROL_HINTS.map(([key, act]) => `<span><b>${key}</b> ${act}</span>`).join("");
   const hudBits = document.createElement("div");
   hudBits.innerHTML = `    <div class="scoreline"></div>
     <div class="clock"></div>
@@ -482,11 +479,11 @@ export function createUI(stage, hud, scope, hooks) {
     <div class="breath"><div class="lung"></div></div>
     <div class="windbox"></div>
     <div class="log"></div>
+    <div class="hints">${hintRow}</div>
     <div class="banner" hidden></div>
     <div class="downstamp">Down</div>
-    <button class="lock" type="button">Click the picture. Take aim.</button>`;
+    <button class="lock" type="button" hidden><span>Click to aim</span></button>`;
   hud.append(...hudBits.children);
-  hud.querySelector(".lock").addEventListener("click", () => hooks.resume());
 
   window.addEventListener("resize", () => {
     scope.dataset.built = "";

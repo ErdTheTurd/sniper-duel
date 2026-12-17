@@ -251,7 +251,7 @@ body.is-play #stage .lock-hit { pointer-events: auto; }
 
 .controls, .creator { max-width: 1180px; margin: 0 auto; }
 .controls h2, .creator h2 { font-size: 20px; font-weight: 400; margin: 4px 0 12px; }
-.spec { display: grid; grid-template-columns: 7rem 1fr; gap: 8px 12px; margin: 12px 0; }
+.spec { display: grid; grid-template-columns: 11rem 1fr; gap: 10px 16px; margin: 12px 0 16px; align-items: baseline; }
 .spec b { font-weight: 400; color: var(--brick); }
 .ticks { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 12px; }
 .tick, .opt {
@@ -384,9 +384,31 @@ body.is-play #stage .lock-hit { pointer-events: auto; }
 }
 .crosshair::before { left: 6px; top: 0; width: 2px; height: 14px; }
 .crosshair::after { top: 6px; left: 0; height: 2px; width: 14px; }
-body.is-scoped .crosshair { display: none; }
+body.is-scoped .crosshair,
+body.is-scoped .hints { display: none; }
 
-.ammo, .breath, .windbox { position: absolute; bottom: 12px; }
+.hints {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 8px 12px 9px;
+  background: #1c1612;
+  border-top: 4px solid var(--brick);
+  color: var(--cream);
+  pointer-events: none;
+  user-select: none;
+}
+.hints b { color: var(--brick); font-weight: 400; }
+.hints span { white-space: nowrap; }
+
+.ammo, .breath, .windbox { position: absolute; bottom: 42px; }
 .ammo { left: 12px; }
 .breath { right: 12px; }
 .windbox { left: 50%; transform: translateX(-50%); }
@@ -428,7 +450,7 @@ body.is-scoped .tally i.cut { background: var(--brick); border-color: var(--bric
   text-align: center;
 }
 .banner strong { font-size: 16px; font-weight: 400; display: block; }
-.log { position: absolute; left: 12px; bottom: 48px; }
+.log { position: absolute; left: 12px; bottom: 80px; }
 .downstamp {
   position: absolute;
   left: 50%;
@@ -443,13 +465,24 @@ body.is-scoped .tally i.cut { background: var(--brick); border-color: var(--bric
 .downstamp.show { display: block; }
 .lock {
   position: absolute;
-  left: 12px;
-  bottom: 48px;
-  border-bottom: 2px solid var(--brick);
-  padding: 4px 0;
-  pointer-events: auto;
-  cursor: pointer;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 16, 12, 0.55);
   color: var(--cream);
+  cursor: pointer;
+  pointer-events: auto;
+  font-size: 16px;
+  text-shadow: 3px 3px 0 #1c1612;
+  user-select: none;
+}
+.lock span {
+  border-bottom: 4px solid var(--brick);
+  padding-bottom: 8px;
 }
 .lock[hidden] { display: none; }
 
