@@ -1,6 +1,7 @@
 import { createAudio } from "./audio.js";
 import { forwardXZ, rightXZ } from "./bodies.js";
-import { channelName, orderPacket } from "./net.js";
+import { createOnline } from "./online.js";
+import { channelName, isRoomCode, normalizeRoom, orderPacket } from "./net.js";
 import { createRenderer } from "./render.js";
 import { aimedSoldier, createMatch, rangeTo, updateSim } from "./sim.js";
 import {
@@ -35,6 +36,7 @@ let settle = 0;
 let leaving = false;
 let last = performance.now();
 let announced = 0;
+let online = null;
 
 const ui = createUI(stage, hud, scope, {
   loadPlate,
@@ -59,10 +61,76 @@ const ui = createUI(stage, hud, scope, {
     requestLock();
   },
   leave() {
+    if (sim && sim.online && online) {
+      if (sim.phase === "matchend") online.backToRoom();
+      else online.leaveField();
+      return;
+    }
     leaveMatch();
   },
   again() {
-    begin(mode);
+    if (sim && sim.online && online) online.rematch();
+    else begin(mode);
+  },
+  createRoom() { online?.createRoom(); },
+  joinRoom(code) { online?.joinRoom(code); },
+  setSide(side) { online?.setSide(side); },
+  setMode(next) { online?.setMode(next); },
+  startOnline() { online?.startMatch(); },
+  leaveRoom() {
+    leaving = true;
+    online?.leaveRoom();
+    leaving = false;
+  },
+  copyCode() { return online?.copyCode(); },
+  copyLink() { return online?.copyLink(); },
+  fieldNote() {
+    return sim && sim.online ? "Your rifle is down. The other bank does not wait." : "";
+  },
+  hosting() {
+    if (!sim || !sim.online || !online) return true;
+    return online.isHost();
+  },
+});
+
+online = createOnline({
+  plate: loadPlate,
+  note: (text) => ui.note(text),
+  banner: (text, ms) => ui.banner(text, ms),
+  screen: (name) => ui.setScreen(name),
+  screenName: () => ui.screen,
+  lobby: (model) => ui.updateLobby(model),
+  error: (text) => ui.setWireError(text),
+  drain,
+  sim: () => sim,
+  attach(next) {
+    sim = next;
+    aimYaw = next.player.yaw;
+    aimPitch = next.player.pitch;
+    stance = next.player.stance;
+    scoping = false;
+    breathing = false;
+    paused = false;
+    roundSeen = next.round;
+    announced = next.round;
+    settle = 0;
+    leaving = false;
+    ui.setScreen("play");
+    ui.banner(`Round ${next.round}`, 1600);
+  },
+  detach() {
+    sim = null;
+    paused = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  },
+  resetAim(yaw, pitch, nextStance) {
+    aimYaw = yaw;
+    aimPitch = pitch;
+    if (nextStance) stance = nextStance;
+    if (sim) roundSeen = sim.round;
+  },
+  unlock() {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
   },
 });
 
@@ -132,6 +200,13 @@ function applyOrder() {
   order.breath = breathing;
   order.jump = jumpQueued;
   order.fire = fireQueued;
+  if (
+    fireQueued && sim.online && online && !online.isHost()
+    && player.alive && player.ammo > 0 && player.bolt <= 0 && player.reload <= 0 && sim.phase === "live"
+  ) {
+    audio.shot(false);
+    player.flash = 0.08;
+  }
   order.reload = reloadQueued;
   jumpQueued = false;
   fireQueued = false;
@@ -148,18 +223,21 @@ function drain(events) {
       if (!mine) ui.note("A rifle, across the water.");
     } else if (ev.t === "bolt" && ev.id === "player") audio.bolt();
     else if (ev.t === "whiz") {
-      audio.whiz();
-      renderer.hurt();
-      ui.note("Close. The air tore.");
+      if (!ev.id || ev.id === "player") {
+        audio.whiz();
+        renderer.hurt();
+        ui.note("Close. The air tore.");
+      }
     } else if (ev.t === "down") {
       audio.down();
+      const fell = ev.byName ? `${ev.name} is down. ${ev.byName}.` : `${ev.name} is down.`;
       if (ev.id === "player") {
         renderer.hurt();
         ui.stampDown();
         ui.note("You are down.");
       } else {
         renderer.punch(0.012);
-        ui.note(`${ev.name} is down.`);
+        ui.note(fell);
       }
     } else if (ev.t === "closing") {
       ui.banner("The banks close.", 2200);
@@ -183,7 +261,8 @@ function lookText() {
   if (!hit) return "";
   const s = hit.soldier;
   const name = displayName(s.plate);
-  return s.side === sim.player.side ? `${name}, ours` : name;
+  const rifle = sim.online && s.bot ? " · rifle" : "";
+  return s.side === sim.player.side ? `${name}, ours${rifle}` : `${name}${rifle}`;
 }
 
 function rangeText() {
@@ -201,8 +280,45 @@ function driftText() {
   return "Holds quiet";
 }
 
+function idleMotion() {
+  if (!sim) return;
+  const order = sim.player.order;
+  order.mx = 0;
+  order.mz = 0;
+  order.scope = false;
+  order.breath = false;
+  order.fire = false;
+  order.jump = false;
+  order.reload = false;
+  order.yaw = aimYaw;
+  order.pitch = aimPitch;
+  order.stance = stance;
+}
+
 function tick(dt, force) {
   if (!sim || ui.screen !== "play") return;
+  if (online && online.inMatch() && sim.online) {
+    const locked = document.pointerLockElement === canvas || scriptLock;
+    const playing = !paused && sim.phase !== "matchend" && (locked || force);
+    if (playing) applyOrder();
+    else idleMotion();
+    online.step(dt);
+    if (sim.phase === "matchend" && settle > 0) settle -= 1;
+    audio.wind(Math.hypot(sim.wind.x, sim.wind.z));
+    if (sim.phase === "live" && announced !== sim.round) {
+      ui.banner(`Round ${sim.round}`, 1400);
+      announced = sim.round;
+    }
+    ui.sync(sim, {
+      paused,
+      locked: locked || force,
+      needsLock: !locked && !paused,
+      lookText: lookText(),
+      rangeText: rangeText(),
+      driftText: driftText(),
+    });
+    return;
+  }
   const locked = document.pointerLockElement === canvas || scriptLock;
   const playing = !paused && sim.phase !== "matchend" && (locked || force);
   if (playing) applyOrder();
@@ -338,10 +454,17 @@ window.__duel = {
   quiet() { ui.quiet(); },
   room: channelName,
   packet() { return sim ? orderPacket(sim.player, Math.round(sim.time * 60)) : null; },
+  online() { return online ? online.debug() : null; },
+  createRoom() { return online.createRoom(); },
+  joinRoom(code) { return online.joinRoom(code); },
+  startOnline() { return online.startMatch(); },
   step(n = 1, dt = 1 / 60) {
     for (let i = 0; i < n; i++) tick(dt, true);
     if (sim) renderer.render(sim);
   },
 };
+
+const bootRoom = normalizeRoom(new URLSearchParams(location.search).get("room"));
+if (isRoomCode(bootRoom)) ui.queueRoom(bootRoom);
 
 requestAnimationFrame(frame);
