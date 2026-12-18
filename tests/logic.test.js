@@ -369,3 +369,35 @@ assert(adoptRifle(sharedA, "east") === false, "adopt once");
 
 console.log("logic tests passed");
 console.log("tower", tower.x.toFixed(2), tower.y.toFixed(2), "loft", loft.x.toFixed(2), loft.y.toFixed(2), "lanes", lanes);
+
+// Foe arrows: direction only.
+{
+  const { foeBearings, edgeSpot } = await import("../js/arrows.js");
+  const { lobbyArrows, presencePacket: pp } = await import("../js/net.js");
+  const { normalizeSettings } = await import("../js/soldier.js");
+  const me = { x: 0, z: 0, side: "american", alive: true, aimYaw: 0 };
+  const ahead = { x: 0, z: -50, side: "german", alive: true };
+  const right = { x: 30, z: 0, side: "german", alive: true };
+  const behind = { x: 0, z: 40, side: "german", alive: true };
+  const mate = { x: 5, z: 5, side: "american", alive: true };
+  const dead = { x: -5, z: 0, side: "german", alive: false };
+  const sim = { player: me, soldiers: [me, ahead, right, behind, mate, dead] };
+  const b = foeBearings(sim);
+  assert(b.length === 3, `arrows only for living foes, got ${b.length}`);
+  near(b[0], 0, 1e-6, "foe ahead points up");
+  near(b[1], Math.PI / 2, 1e-6, "foe right points right");
+  near(Math.abs(b[2]), Math.PI, 1e-6, "foe behind points down");
+  const turned = foeBearings(sim, -Math.PI / 2);
+  near(turned[0], -Math.PI / 2, 1e-6, "facing east, the north foe is on the left");
+  const top = edgeSpot(0, 800, 600);
+  assert(top.x === 400 && top.y < 100, "ahead sits on the top edge");
+  const side = edgeSpot(Math.PI / 2, 800, 600);
+  assert(side.x > 700 && Math.abs(side.y - 300) < 1e-6, "right sits on the right edge");
+  assert(normalizeSettings({}).arrows === true, "arrows default on");
+  assert(normalizeSettings({ arrows: false }).arrows === false, "arrows setting saves off");
+  const host = pp({ name: "A", side: "american" }, { id: "h", host: true, joinedAt: 1, arrows: false });
+  const guest = pp({ name: "B", side: "german" }, { id: "g", joinedAt: 2 });
+  assert(lobbyArrows([host, guest]) === false, "host turns arrows off for the room");
+  assert(lobbyArrows([{ ...host, arrows: true }, guest]) === true, "host turns arrows on for the room");
+  console.log("arrows ok");
+}

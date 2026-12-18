@@ -45,6 +45,7 @@ export function defaultSettings() {
     scopeSense: 2,
     invert: false,
     volume: 3,
+    arrows: true,
   };
 }
 
@@ -94,6 +95,7 @@ export function normalizeSettings(input) {
     scopeSense: clamp(src.scopeSense === undefined ? 2 : src.scopeSense | 0, 0, SCOPE_MUL.length - 1),
     invert: !!src.invert,
     volume: clamp(src.volume | 0, 0, VOLUME_STEPS.length - 1),
+    arrows: src.arrows !== false,
   };
 }
 

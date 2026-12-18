@@ -13,6 +13,7 @@ import {
   isRoomCode,
   isSniperChannel,
   lobbyFacts,
+  lobbyArrows,
   lobbyMode,
   makePeerId,
   makeRoomCode,
@@ -84,6 +85,7 @@ export function createOnline(deps) {
   let joinedAt = 0;
   let side = "american";
   let modeChoice = "duel";
+  let arrowsChoice = true;
   let members = [];
   let linkStatus = "The wire is quiet";
   let lobbyNote = "";
@@ -134,6 +136,7 @@ export function createOnline(deps) {
       ready: true,
       joinedAt,
       mode: amHost() ? modeChoice : (lobbyMode(members) || modeChoice),
+      arrows: amHost() ? arrowsChoice : lobbyArrows(members),
       field: inMatch,
     });
     channel.track(packet).catch(() => {});
@@ -158,6 +161,7 @@ export function createOnline(deps) {
       message: lobbyNote,
       host: amHost(),
       mode: modeNow,
+      arrows: amHost() ? arrowsChoice : lobbyArrows(members),
       side,
       facts: facts(),
       members,
@@ -283,6 +287,7 @@ export function createOnline(deps) {
     });
     sim.roomCode = roomCode;
     sim.online = true;
+    sim.arrows = packet.arrows !== false;
     inMatch = true;
     seenRound = sim.round;
     deps.attach(sim);
@@ -405,7 +410,10 @@ export function createOnline(deps) {
       seenOther = false;
       const plate = deps.plate();
       side = plate && plate.side === "german" ? "german" : "american";
-      if (asHost) modeChoice = "duel";
+      if (asHost) {
+        modeChoice = "duel";
+        arrowsChoice = true;
+      }
       members = [];
       wantFresh = !!asHost;
       linkStatus = "Calling the wire…";
@@ -611,6 +619,7 @@ export function createOnline(deps) {
     const packet = {
       kind: "start",
       mode: modeNow,
+      arrows: arrowsChoice,
       seed,
       slots: slots.map((s) => ({ id: s.id, side: s.side, bot: !!s.bot, plate: s.plate })),
     };
@@ -642,6 +651,15 @@ export function createOnline(deps) {
         return;
       }
       modeChoice = next === "team" ? "team" : "duel";
+      trackPresence();
+      publishLobby();
+    },
+    setArrows(on) {
+      if (!amHost()) {
+        publishLobby("The host decides on arrows.");
+        return;
+      }
+      arrowsChoice = !!on;
       trackPresence();
       publishLobby();
     },

@@ -76,6 +76,16 @@ const ui = createUI(stage, hud, scope, {
   joinRoom(code) { online?.joinRoom(code); },
   setSide(side) { online?.setSide(side); },
   setMode(next) { online?.setMode(next); },
+  setArrows(on) { online?.setArrows(on); },
+  soloArrows() {
+    if (!sim || sim.online) return null;
+    return sim.arrows !== false;
+  },
+  toggleArrows() {
+    if (!sim || sim.online) return;
+    sim.arrows = sim.arrows === false;
+    saveSettings({ ...loadSettings(), arrows: sim.arrows });
+  },
   startOnline() { online?.startMatch(); },
   leaveRoom() {
     leaving = true;
@@ -144,6 +154,7 @@ function begin(nextMode) {
   }
   mode = nextMode === "team" ? "team" : "duel";
   sim = createMatch(plate, mode, (Math.random() * 0x7fffffff) >>> 0);
+  sim.arrows = loadSettings().arrows !== false;
   aimYaw = sim.player.yaw;
   aimPitch = sim.player.pitch;
   stance = sim.player.stance;
