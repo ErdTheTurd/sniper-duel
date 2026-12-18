@@ -494,3 +494,20 @@ body.is-scoped .tally i.cut { background: var(--brick); border-color: var(--bric
   .display { font-size: 18px; }
   .saved-row svg, .portrait svg { width: 160px; height: 160px; }
 }
+
+/* Foe arrows: direction only, pinned just inside the screen edge. */
+.foe-arrows { position: absolute; inset: 0; pointer-events: none; }
+.foe-arrows i {
+  position: absolute;
+  left: -11px;
+  top: -10px;
+  width: 22px;
+  height: 20px;
+  background: var(--brick);
+  clip-path: polygon(50% 0, 100% 100%, 50% 72%, 0 100%);
+  filter: drop-shadow(0 0 0 var(--ink)) drop-shadow(2px 2px 0 var(--ink));
+  image-rendering: pixelated;
+}
+body.is-scoped .foe-arrows { display: none; }
+.arrow-row { align-items: center; }
+.row-label { margin-right: 4px; }

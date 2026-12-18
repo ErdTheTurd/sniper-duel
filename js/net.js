@@ -151,6 +151,7 @@ export function presencePacket(plate, extra = {}) {
     ready: extra.ready !== false,
     joinedAt: extra.joinedAt | 0,
     mode: extra.mode === "team" ? "team" : "duel",
+    arrows: extra.arrows !== false,
     field: !!extra.field,
     face: body.face,
     nose: body.nose,
@@ -182,6 +183,7 @@ export function membersFromPresence(state) {
       ready: meta.ready,
       joinedAt: meta.joinedAt,
       mode: meta.mode,
+      arrows: meta.arrows,
       field: meta.field,
     });
     list.push(packet);
@@ -202,6 +204,12 @@ export function lobbyMode(members) {
   const id = hostId(members);
   const host = (members || []).find((m) => m.id === id);
   return host && host.mode === "team" ? "team" : "duel";
+}
+
+export function lobbyArrows(members) {
+  const id = hostId(members);
+  const host = (members || []).find((m) => m.id === id);
+  return host ? host.arrows !== false : true;
 }
 
 export function sideCap(mode) {

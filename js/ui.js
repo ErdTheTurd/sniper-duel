@@ -5,6 +5,7 @@ import {
   displayName, normalizePlate, randomPlate, defaultPlate,
 } from "./soldier.js";
 import { holdover } from "./ballistics.js";
+import { foeBearings, edgeSpot } from "./arrows.js";
 
 function el(html) {
   const node = document.createElement("div");
@@ -221,6 +222,12 @@ export function createUI(stage, hud, scope, hooks) {
     const start = model.host
       ? `<button type="button" data-act="start"><b>III</b><span>Take the field</span></button>`
       : `<p class="note">The host starts the match.</p>`;
+    const arrowsOn = model.arrows !== false;
+    const arrowRow = model.host
+      ? `<div class="mode-row arrow-row"><span class="row-label">Foe arrows</span>
+          <button type="button" class="opt${arrowsOn ? " on" : ""}" data-arrows="1">On</button>
+          <button type="button" class="opt${arrowsOn ? "" : " on"}" data-arrows="0">Off</button></div>`
+      : `<p class="note">Foe arrows: ${arrowsOn ? "on" : "off"}. The host decides.</p>`;
     const node = el(`<section class="sheet lobby">
       <p class="kicker">Field wire</p>
       <h2 id="room-title" data-room="${escapeAttr(model.code || "")}">${escapeAttr(model.code || "")}</h2>
@@ -238,6 +245,7 @@ export function createUI(stage, hud, scope, hooks) {
         <button type="button" class="${model.side === "american" ? "on" : ""}" data-side="american"><b>W</b><span>Americans<small>west bank</small></span></button>
         <button type="button" class="${model.side === "german" ? "on" : ""}" data-side="german"><b>E</b><span>Germans<small>east bank</small></span></button>
       </div>
+      ${arrowRow}
       <p class="note">Neither side is the villain. Humans keep the face they cut. Open posts are rifles.</p>
       <div class="bank-grid" id="roster">
         ${rosterSide("american", "West bank")}
@@ -256,6 +264,9 @@ export function createUI(stage, hud, scope, hooks) {
     });
     node.querySelectorAll("[data-side]").forEach((btn) => {
       btn.addEventListener("click", () => hooks.setSide(btn.dataset.side));
+    });
+    node.querySelectorAll("[data-arrows]").forEach((btn) => {
+      btn.addEventListener("click", () => hooks.setArrows?.(btn.dataset.arrows === "1"));
     });
     const startBtn = node.querySelector('[data-act="start"]');
     if (startBtn) startBtn.addEventListener("click", () => hooks.startOnline());
@@ -543,6 +554,8 @@ export function createUI(stage, hud, scope, hooks) {
       compass.append(dot);
     }
 
+    drawArrows(sim, state);
+
     const ammo = hud.querySelector(".ammo .marks");
     ammo.innerHTML = Array.from({ length: 5 }, (_, i) =>
       `<i class="${i < sim.player.ammo ? "" : "empty"}"></i>`).join("");
@@ -590,17 +603,47 @@ export function createUI(stage, hud, scope, hooks) {
     }
   }
 
+  function drawArrows(sim, state) {
+    const box = hud.querySelector(".foe-arrows");
+    if (!box) return;
+    const show = sim.arrows !== false && sim.player.alive && sim.phase === "live"
+      && !(sim.player.scoped && state.locked);
+    const angles = show ? foeBearings(sim) : [];
+    while (box.children.length < angles.length) {
+      const a = document.createElement("i");
+      box.append(a);
+    }
+    while (box.children.length > angles.length) box.lastChild.remove();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    angles.forEach((ang, i) => {
+      const spot = edgeSpot(ang, w, h);
+      const node = box.children[i];
+      node.style.transform = `translate(${Math.round(spot.x)}px, ${Math.round(spot.y)}px) rotate(${ang}rad)`;
+    });
+  }
+
   function pauseCard() {
     const note = hooks.fieldNote?.() || "The banks wait. Nothing on the river moves while this sheet is up.";
+    const solo = hooks.soloArrows?.();
+    const arrowBtn = solo === undefined || solo === null ? ""
+      : `<button data-act="arrows"><b>A</b><span>Foe arrows: ${solo ? "on" : "off"}</span></button>`;
     const node = el(`<div class="return-sheet">
       <p class="kicker">Field note</p>
       <h2>Rifle down</h2>
       <p>${note}</p>
       <div class="orders">
         <button data-act="resume"><b>I</b><span>Take it up</span></button>
+        ${arrowBtn}
         <button data-act="menu"><b>II</b><span>Leave the field</span></button>
       </div>
     </div>`);
+    const arrowToggle = node.querySelector('[data-act="arrows"]');
+    if (arrowToggle) arrowToggle.addEventListener("click", () => {
+      hooks.toggleArrows?.();
+      stage.querySelectorAll(".return-sheet").forEach((card) => card.remove());
+      cardKind = "";
+    });
     node.querySelector('[data-act="resume"]').addEventListener("click", () => hooks.resume());
     node.querySelector('[data-act="menu"]').addEventListener("click", () => hooks.leave());
     return node;
@@ -648,6 +691,7 @@ export function createUI(stage, hud, scope, hooks) {
     <div class="log"></div>
     <div class="banner" hidden></div>
     <div class="downstamp">Down</div>
+    <div class="foe-arrows"></div>
     <button class="lock" type="button">Click the picture. Take aim.</button>`;
   hud.append(...hudBits.children);
   hud.querySelector(".lock").addEventListener("click", () => hooks.resume());
