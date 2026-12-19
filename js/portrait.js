@@ -324,6 +324,10 @@ function toSvg(g) {
   return rects.join("");
 }
 
+function svgAttr(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
 export function portraitSvg(plate, uid = "fig") {
   const p = normalizePlate(plate);
   const g = grid();
@@ -358,7 +362,7 @@ export function portraitSvg(plate, uid = "fig") {
   if (p.scar === 2) stamp(g, ["k.", ".k", "..k"], 38, 28);
   if (p.scar === 3) stamp(g, ["kkkk"], 30, 30);
   stamp(g, helmetRows(p), p.side === "german" && p.helmet === 0 ? 16 : 16, 6);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges" data-cut="${uid}" role="img" aria-label="${p.side} soldier">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges" data-cut="${svgAttr(uid)}" role="img" aria-label="${p.side} soldier">
     ${toSvg(g)}
   </svg>`;
 }

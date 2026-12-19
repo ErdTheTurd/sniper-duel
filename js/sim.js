@@ -157,6 +157,70 @@ export function createMatch(plate, mode, seed) {
   return sim;
 }
 
+// Same field as createMatch, but the roster is the room: humans keep the
+// plates they brought, empty posts are rifles, and only the local soldier
+// is called "player" so the HUD stays the same as a solo match.
+export function createSharedMatch({ mode, seed, slots, localId }) {
+  const sim = {
+    mode: mode === "team" ? "team" : "duel",
+    seed: seed >>> 0,
+    rng: mulberry32(seed >>> 0),
+    aabbs: WORLD.aabbs,
+    soldiers: [],
+    bullets: [],
+    impacts: [],
+    pings: [],
+    events: [],
+    wind: { x: 0, z: 0 },
+    score: { american: 0, german: 0 },
+    round: 1,
+    phase: "deploy",
+    phaseT: 1.55,
+    roundClock: ROUND_SECONDS,
+    closing: false,
+    roundWinner: null,
+    matchWinner: null,
+    time: 0,
+    freezeBots: false,
+    nextId: 1,
+    player: null,
+    online: true,
+    roomCode: "",
+  };
+  const windAngle = sim.rng() * Math.PI * 2;
+  const windSpeed = 1.15 + sim.rng() * 3.3;
+  sim.wind.x = Math.cos(windAngle) * windSpeed;
+  sim.wind.z = Math.sin(windAngle) * windSpeed;
+  for (const slot of slots || []) {
+    const plate = normalizePlate(slot.plate);
+    plate.side = slot.side === "german" ? "german" : "american";
+    if (!plate.name) plate.name = "Anonymous";
+    const mine = slot.id === localId;
+    const soldier = makeSoldier(sim, plate, !mine);
+    soldier.netId = String(slot.id);
+    soldier.bot = !mine && !!slot.bot;
+    if (mine) {
+      soldier.id = "player";
+      soldier.bot = false;
+      sim.player = soldier;
+    } else {
+      soldier.id = String(slot.id);
+    }
+    sim.soldiers.push(soldier);
+  }
+  if (!sim.player && sim.soldiers.length) sim.player = sim.soldiers[0];
+  placeSoldiers(sim);
+  return sim;
+}
+
+export function adoptRifle(sim, netId) {
+  const soldier = sim.soldiers.find((s) => s.netId === netId);
+  if (!soldier || soldier.bot) return false;
+  soldier.bot = true;
+  soldier.ai = null;
+  return true;
+}
+
 function swayOf(s, dt) {
   const recover = Math.exp(-dt * 2.5);
   s.swayE = Math.min(1.6, s.swayE * recover + s.speed * dt * 1.35);
@@ -211,6 +275,10 @@ function tryFire(sim, s) {
   sim.pings.push({ x: eye.x, z: eye.z, side: s.side, id: s.id, time: sim.time });
   if (sim.pings.length > 16) sim.pings.shift();
   sim.events.push({ t: "shot", id: s.id, side: s.side, x: eye.x, y: eye.y, z: eye.z, bot: s.bot });
+}
+
+export function stepSoldier(sim, s, dt) {
+  integrateSoldier(sim, s, dt);
 }
 
 function integrateSoldier(sim, s, dt) {
@@ -349,7 +417,7 @@ function updateBullets(sim, dt) {
         };
       } else if (found.near < 2.15) {
         s.suppressed = Math.max(s.suppressed, 1.15);
-        if (!s.bot) sim.events.push({ t: "whiz" });
+        if (!s.bot) sim.events.push({ t: "whiz", id: s.id });
       }
     }
     if (struck) {
