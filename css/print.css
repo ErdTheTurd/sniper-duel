@@ -438,7 +438,7 @@ body.is-scoped .hints { display: none; }
 }
 .hints span { white-space: nowrap; }
 
-.ammo, .breath, .windbox { position: absolute; bottom: 42px; }
+.ammo, .breath, .windbox { position: absolute; bottom: var(--hint-h, 42px); }
 .ammo { left: 12px; }
 .breath { right: 12px; }
 .windbox { left: 50%; transform: translateX(-50%); }
@@ -515,7 +515,7 @@ body.is-scoped .tally i.cut { background: var(--brick); border-color: var(--bric
   text-align: center;
 }
 .banner strong { font-size: 16px; font-weight: 400; display: block; }
-.log { position: absolute; left: 12px; bottom: 80px; }
+.log { position: absolute; left: 12px; bottom: calc(var(--hint-h, 42px) + 38px); }
 .downstamp {
   position: absolute;
   left: 50%;

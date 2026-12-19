@@ -589,6 +589,11 @@ export function createUI(stage, hud, scope, hooks) {
     lock.hidden = !showLock;
     const label = lock.querySelector("span");
     if (label) label.textContent = state.lockLabel || "Click to aim";
+    const hints = hud.querySelector(".hints");
+    if (hints) {
+      const h = Math.max(42, Math.ceil(hints.getBoundingClientRect().height) || 42);
+      hud.style.setProperty("--hint-h", `${h}px`);
+    }
 
     const kind = state.paused && sim.phase !== "matchend" ? "pause" : sim.phase === "matchend" ? "match" : "";
     if (kind !== cardKind) {

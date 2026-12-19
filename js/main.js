@@ -224,7 +224,8 @@ function requestLock() {
     if (!sim || ui.screen !== "play" || leaving || paused) return;
     if (sim.phase === "matchend") return;
     if (document.pointerLockElement === canvas) return;
-    aimHold = !engaged;
+    // Keep the resume overlay up if the browser refuses the lock.
+    aimHold = true;
   };
   if (pending && typeof pending.then === "function") {
     pending.then(() => {
