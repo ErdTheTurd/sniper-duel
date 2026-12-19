@@ -1,5 +1,7 @@
 import { createAudio } from "./audio.js";
-import { forwardXZ, rightXZ } from "./bodies.js";
+import {
+  aimDelta, crouchToggle, keyAction, movementFromKeys, scopeHeld, steadyBreath,
+} from "./input.js";
 import { createOnline } from "./online.js";
 import { channelName, isRoomCode, normalizeRoom, orderPacket } from "./net.js";
 import { createRenderer } from "./render.js";
@@ -23,13 +25,16 @@ let sim = null;
 let scriptLock = false;
 let mode = "duel";
 let paused = false;
+let aimHold = false;
+let engaged = false;
+let everLocked = false;
+let skipLook = false;
 let aimYaw = 0;
 let aimPitch = 0;
 let stance = "crouch";
-let scoping = false;
-let breathing = false;
+let mouseScope = false;
+let scriptBreath = false;
 let fireQueued = false;
-let jumpQueued = false;
 let reloadQueued = false;
 let roundSeen = 0;
 let settle = 0;
@@ -56,9 +61,7 @@ const ui = createUI(stage, hud, scope, {
     audio.wind(2.4);
   },
   resume() {
-    if (!sim || sim.phase === "matchend") return;
-    paused = false;
-    requestLock();
+    engage();
   },
   leave() {
     if (sim && sim.online && online) {
@@ -118,8 +121,13 @@ online = createOnline({
     aimYaw = next.player.yaw;
     aimPitch = next.player.pitch;
     stance = next.player.stance;
-    scoping = false;
-    breathing = false;
+    mouseScope = false;
+    scriptBreath = false;
+    aimHold = false;
+    engaged = false;
+    everLocked = false;
+    skipLook = true;
+    keys.clear();
     paused = false;
     roundSeen = next.round;
     announced = next.round;
@@ -127,10 +135,15 @@ online = createOnline({
     leaving = false;
     ui.setScreen("play");
     ui.banner(`Round ${next.round}`, 1600);
+    requestLock();
   },
   detach() {
     sim = null;
     paused = false;
+    aimHold = false;
+    engaged = false;
+    mouseScope = false;
+    keys.clear();
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   },
   resetAim(yaw, pitch, nextStance) {
@@ -158,9 +171,14 @@ function begin(nextMode) {
   aimYaw = sim.player.yaw;
   aimPitch = sim.player.pitch;
   stance = sim.player.stance;
-  scoping = false;
-  breathing = false;
+  mouseScope = false;
+  scriptBreath = false;
   paused = false;
+  aimHold = false;
+  engaged = false;
+  everLocked = false;
+  skipLook = true;
+  keys.clear();
   roundSeen = sim.round;
   settle = 0;
   announced = 0;
@@ -168,21 +186,58 @@ function begin(nextMode) {
   ui.setScreen("play");
   ui.banner(`Round ${sim.round}`, 1600);
   announced = sim.round;
+  // The menu click is still the user gesture, so the picture can take the cursor now.
+  requestLock();
 }
 
 function leaveMatch() {
   leaving = true;
   paused = false;
+  aimHold = false;
+  engaged = false;
+  mouseScope = false;
+  keys.clear();
   sim = null;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   ui.setScreen("menu");
   leaving = false;
 }
 
+function engage() {
+  if (!sim || ui.screen !== "play" || sim.phase === "matchend") return;
+  paused = false;
+  aimHold = false;
+  engaged = true;
+  audio.ensure();
+  requestLock();
+}
+
 function requestLock() {
   if (!sim || ui.screen !== "play" || sim.phase === "matchend") return;
-  const lock = canvas.requestPointerLock();
-  if (lock && typeof lock.catch === "function") lock.catch(() => {});
+  let pending = null;
+  try {
+    pending = canvas.requestPointerLock();
+  } catch {
+    pending = null;
+  }
+  const dropped = () => {
+    if (!sim || ui.screen !== "play" || leaving || paused) return;
+    if (sim.phase === "matchend") return;
+    if (document.pointerLockElement === canvas) return;
+    // Keep the resume overlay up if the browser refuses the lock.
+    aimHold = true;
+  };
+  if (pending && typeof pending.then === "function") {
+    pending.then(() => {
+      if (!sim || ui.screen !== "play") return;
+      aimHold = false;
+      engaged = true;
+      everLocked = true;
+      skipLook = true;
+    }).catch(dropped);
+  } else {
+    requestAnimationFrame(dropped);
+  }
 }
 
 function applyOrder() {
@@ -194,22 +249,15 @@ function applyOrder() {
     stance = player.stance;
   }
   const order = player.order;
-  const f = forwardXZ(aimYaw);
-  const r = rightXZ(aimYaw);
-  let mx = 0;
-  let mz = 0;
-  if (keys.has("KeyW")) { mx += f.x; mz += f.z; }
-  if (keys.has("KeyS")) { mx -= f.x; mz -= f.z; }
-  if (keys.has("KeyD")) { mx += r.x; mz += r.z; }
-  if (keys.has("KeyA")) { mx -= r.x; mz -= r.z; }
-  order.mx = mx;
-  order.mz = mz;
+  const move = movementFromKeys(keys, aimYaw);
+  order.mx = move.mx;
+  order.mz = move.mz;
   order.yaw = aimYaw;
   order.pitch = aimPitch;
   order.stance = stance;
-  order.scope = scoping && player.alive;
-  order.breath = breathing;
-  order.jump = jumpQueued;
+  order.scope = scopeHeld(keys, mouseScope) && player.alive;
+  order.breath = scriptBreath || steadyBreath(order.scope, player.speed);
+  order.jump = false;
   order.fire = fireQueued;
   if (
     fireQueued && sim.online && online && !online.isHost()
@@ -219,7 +267,6 @@ function applyOrder() {
     player.flash = 0.08;
   }
   order.reload = reloadQueued;
-  jumpQueued = false;
   fireQueued = false;
   reloadQueued = false;
 }
@@ -308,9 +355,19 @@ function idleMotion() {
 
 function tick(dt, force) {
   if (!sim || ui.screen !== "play") return;
+  const locked = document.pointerLockElement === canvas || scriptLock;
+  const gate = aimHold && !scriptLock;
+  const playing = force || (!paused && !gate && sim.phase !== "matchend" && (locked || engaged || scriptLock));
+  const hudState = {
+    paused,
+    locked: locked || force,
+    needsLock: aimHold && !scriptLock,
+    lockLabel: everLocked ? "Click to resume" : "Click to aim",
+    lookText: lookText(),
+    rangeText: rangeText(),
+    driftText: driftText(),
+  };
   if (online && online.inMatch() && sim.online) {
-    const locked = document.pointerLockElement === canvas || scriptLock;
-    const playing = !paused && sim.phase !== "matchend" && (locked || force);
     if (playing) applyOrder();
     else idleMotion();
     const roundBefore = sim.round;
@@ -327,18 +384,9 @@ function tick(dt, force) {
       ui.banner(`Round ${sim.round}`, 1400);
       announced = sim.round;
     }
-    ui.sync(sim, {
-      paused,
-      locked: locked || force,
-      needsLock: !locked && !paused,
-      lookText: lookText(),
-      rangeText: rangeText(),
-      driftText: driftText(),
-    });
+    ui.sync(sim, hudState);
     return;
   }
-  const locked = document.pointerLockElement === canvas || scriptLock;
-  const playing = !paused && sim.phase !== "matchend" && (locked || force);
   if (playing) applyOrder();
   const settling = sim.phase === "matchend" && settle > 0;
   if (playing || settling) {
@@ -351,14 +399,7 @@ function tick(dt, force) {
       announced = sim.round;
     }
   }
-  ui.sync(sim, {
-    paused,
-    locked: locked || force,
-    needsLock: !locked && !paused,
-    lookText: lookText(),
-    rangeText: rangeText(),
-    driftText: driftText(),
-  });
+  ui.sync(sim, hudState);
 }
 
 function frame(now) {
@@ -377,67 +418,89 @@ window.addEventListener("resize", () => {
 
 window.addEventListener("keydown", (event) => {
   if (event.repeat) return;
-  if (event.target instanceof HTMLInputElement) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   keys.add(event.code);
-  if (ui.screen !== "play" || !sim) return;
+  if (ui.screen !== "play" || !sim || sim.phase === "matchend") return;
   if (event.code === "Escape") {
     paused = true;
+    aimHold = false;
+    mouseScope = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
-  } else if (event.code === "ControlLeft" || event.code === "ControlRight") {
-    stance = stance === "crouch" ? "stand" : "crouch";
-  } else if (event.code === "KeyC") {
-    stance = stance === "prone" ? "stand" : "prone";
-  } else if (event.code === "Space") {
-    jumpQueued = true;
-    event.preventDefault();
-  } else if (event.code === "KeyR") reloadQueued = true;
-  else if (event.code === "ShiftLeft" || event.code === "ShiftRight") breathing = true;
+    return;
+  }
+  if (paused || aimHold) return;
+  const action = keyAction(event.code);
+  if (action === "crouch") stance = crouchToggle(stance);
+  else if (action === "reload") reloadQueued = true;
 });
 
 window.addEventListener("keyup", (event) => {
   keys.delete(event.code);
-  if (event.code === "ShiftLeft" || event.code === "ShiftRight") breathing = false;
 });
 
 window.addEventListener("blur", () => {
   keys.clear();
-  breathing = false;
-  scoping = false;
+  mouseScope = false;
+  scriptBreath = false;
 });
 
-canvas.addEventListener("mousedown", (event) => {
-  if (ui.screen !== "play" || !sim) return;
+function onSheet(event) {
+  return event.target instanceof Element && !!event.target.closest(".return-sheet");
+}
+
+window.addEventListener("mousedown", (event) => {
+  if (ui.screen !== "play" || !sim || sim.phase === "matchend") return;
+  if (onSheet(event)) return;
   audio.ensure();
-  if (document.pointerLockElement !== canvas) {
-    if (!paused && sim.phase !== "matchend") requestLock();
-    return;
+  const locked = document.pointerLockElement === canvas;
+  if (!locked) {
+    if (paused || aimHold || !engaged) {
+      engage();
+      return;
+    }
+    requestLock();
   }
+  if (paused || aimHold) return;
   if (event.button === 0) fireQueued = true;
-  if (event.button === 2) scoping = true;
+  if (event.button === 2) mouseScope = true;
 });
 
 window.addEventListener("mouseup", (event) => {
-  if (event.button === 2) scoping = false;
+  if (event.button === 2) mouseScope = false;
 });
 
-canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+window.addEventListener("contextmenu", (event) => {
+  if (ui.screen === "play") event.preventDefault();
+});
 
 document.addEventListener("pointerlockchange", () => {
   const locked = document.pointerLockElement === canvas;
-  if (!locked) scoping = false;
-  if (!locked && sim && ui.screen === "play" && !leaving && sim.phase !== "matchend" && !paused) {
-    paused = true;
+  if (locked) {
+    aimHold = false;
+    engaged = true;
+    everLocked = true;
+    skipLook = true;
+    return;
   }
+  mouseScope = false;
+  if (!sim || ui.screen !== "play" || leaving || paused || sim.phase === "matchend") return;
+  aimHold = true;
 });
 
 window.addEventListener("mousemove", (event) => {
-  if (document.pointerLockElement !== canvas || !sim || paused) return;
+  if (!sim || paused || aimHold || ui.screen !== "play") return;
+  const locked = document.pointerLockElement === canvas;
+  if (!locked && !engaged && !scriptLock) return;
+  if (locked && skipLook) {
+    skipLook = false;
+    return;
+  }
   const settings = loadSettings();
   const hip = SENSE_STEPS[settings.sense] ?? 0.002;
-  const sens = sim.player.scoped ? hip * (SCOPE_MUL[settings.scopeSense] ?? 0.5) : hip;
-  const invert = settings.invert ? -1 : 1;
-  aimYaw -= event.movementX * sens;
-  aimPitch -= event.movementY * sens * invert;
+  const mul = SCOPE_MUL[settings.scopeSense] ?? 0.5;
+  const delta = aimDelta(event.movementX, event.movementY, hip, mul, !!sim.player.scoped, !!settings.invert);
+  aimYaw += delta.yaw;
+  aimPitch += delta.pitch;
   aimPitch = Math.max(-1.15, Math.min(1.12, aimPitch));
 });
 
@@ -464,11 +527,18 @@ window.__duel = {
     p.order.pitch = pitch;
   },
   stance(next) { stance = next; },
-  scope(on) { scoping = !!on; },
-  breath(on) { breathing = !!on; },
+  scope(on) { mouseScope = !!on; },
+  breath(on) { scriptBreath = !!on; },
   fire() { fireQueued = true; },
   freeze(on) { if (sim) sim.freezeBots = !!on; },
-  hold(on) { scriptLock = !!on; if (on) paused = false; },
+  hold(on) {
+    scriptLock = !!on;
+    if (on) {
+      paused = false;
+      aimHold = false;
+      engaged = true;
+    }
+  },
   quiet() { ui.quiet(); },
   room: channelName,
   packet() { return sim ? orderPacket(sim.player, Math.round(sim.time * 60)) : null; },

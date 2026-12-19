@@ -28,18 +28,15 @@ node tests/logic.test.js
 
 | | |
 | --- | --- |
-| W A S D | Walk |
-| Mouse | Look, once the picture has the cursor. Hip and glass have separate sensitivities under The handling |
-| Right mouse | Hold the glass |
-| Left mouse | Fire. The bolt has to be worked |
-| Shift | Hold the breath, while the glass is up |
-| Ctrl | Crouch, and again to stand |
-| C | Prone, and again to rise |
-| Space | Jump |
+| W A S D | Move |
+| Mouse | Aim. Click the picture to capture the cursor |
+| Left click | Fire. The bolt has to be worked |
+| Right click, Shift, or E | Hold the glass. Shift and E are there when a trackpad will not right-click |
+| C | Crouch, and again to stand |
 | R | Reload. Five rounds |
-| Esc | Set the rifle down |
+| Esc | Pause |
 
-Mouse sensitivity, inverted look, and sound live under **The handling**.
+Stand still in the glass and the rifle steadies until the breath runs out. Mouse sensitivity, inverted look, and sound live under **Controls**.
 
 ## Rounds
 
